@@ -1,6 +1,8 @@
 # Changelog
 
 ## [Unreleased]
+### Changed
+- **release**: the Marketplace step signs in with Trusted Publishing instead of a stored access token; the old one had expired when 0.10.0 was released
 
 ## [0.10.0] - 2026-12-25
 ### Added

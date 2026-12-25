@@ -42,6 +42,19 @@ test("publish workflow exists and uses vsce", () => {
   ).toBe(true);
 });
 
+// The stored access token expired unnoticed and stopped the 0.10.0 release.
+test("marketplace publishing signs in with trusted publishing, not a stored token", () => {
+  const workflowPath = resolve(process.cwd(), ".github", "workflows", "cicd.yml");
+  const workflow = readFileSync(workflowPath, "utf-8");
+  const job =
+    workflow.match(/\n {2}release-marketplace:\n[\s\S]*?(?=\n {2}[a-z][\w-]*:\n)/)?.[0] ?? "";
+  expect(job).toContain("vsce publish --oidc");
+  expect(job).toMatch(/permissions:\n\s+contents: read\n\s+id-token: write/);
+  // The Marketplace policy is bound to this environment name.
+  expect(job).toContain("name: vscode-marketplace-release");
+  expect(workflow).not.toMatch(/VSCE_PAT|--pat\b/);
+});
+
 test("release workflow uploads source/themes archives and themes sbom", () => {
   const workflowPath = resolve(process.cwd(), ".github", "workflows", "cicd.yml");
   const workflow = readFileSync(workflowPath, "utf-8");

@@ -160,7 +160,7 @@ Notes:
 - Root `package.json` is the only version source for release artifacts.
 - GitHub Packages publish uses a generated temporary workspace under `build/github-packages/caligo-theme-data`.
 - Its generated content is release-only and must not be committed.
-- Ensure `VSCE_PAT` is configured in repository secrets for Marketplace publishing.
+- Marketplace publishing uses Trusted Publishing instead of a stored token; the policy it needs is in [QUICKSTART.md](QUICKSTART.md#release-automation-tag-based).
 
 ## What NOT to Commit
 

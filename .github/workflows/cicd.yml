@@ -693,21 +693,31 @@ jobs:
     environment:
       name: vscode-marketplace-release
       url: https://marketplace.visualstudio.com/items?itemName=AnselmHahn.caligo-vscode-theme
+    # Trusted Publishing: GitHub signs in with a short-lived OIDC token, so no
+    # secret is stored. The Marketplace policy names this repository, this
+    # workflow file and the environment above; renaming any of them breaks it.
+    permissions:
+      contents: read
+      id-token: write
     steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.13.1
+          cache: npm
+      # vsce comes from the lockfile; no install scripts next to an OIDC token.
+      - run: npm ci --ignore-scripts
       - name: Download VSIX artifact
         uses: actions/download-artifact@v7
         with:
           name: vsix
           path: artifacts/vsix
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 24.13.1
       - name: Publish to Visual Studio Marketplace
         id: publish
         run: |
           VSIX_FILE=$(find artifacts/vsix -maxdepth 1 -type f -name '*.vsix' -print -quit)
           if [ -z "$VSIX_FILE" ]; then echo "No VSIX file found" && exit 1; fi
-          npx vsce publish --no-dependencies --packagePath "$VSIX_FILE" --pat "${{ secrets.VSCE_PAT }}"
+          npx --no-install vsce publish --oidc --packagePath "$VSIX_FILE"
       - name: Marketplace release summary
         if: always()
         env:
