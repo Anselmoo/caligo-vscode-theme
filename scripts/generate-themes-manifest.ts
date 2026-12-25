@@ -7,6 +7,8 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { converter, type Oklch } from "culori";
+import type { ThemeHarmonyId } from "../src/vue-app/types/theme.js";
+import { HARMONY_LABELS } from "../src/vue-app/utils/harmony-utils.js";
 
 const THEMES_DIR = join(process.cwd(), "build/themes");
 const SEEDS_DIR = join(process.cwd(), "src/seeds");
@@ -377,10 +379,7 @@ function generateThemesManifest() {
         seedSlug: family.toLowerCase().replace(/\s+/g, "-"),
         seedLabel: familyFormatted,
         harmonyId: variant,
-        harmonyLabel: variant
-          .split("-")
-          .map(w => w.charAt(0).toUpperCase() + w.slice(1))
-          .join(" "),
+        harmonyLabel: HARMONY_LABELS[variant as ThemeHarmonyId],
         displayName: formatDisplayName(themeName),
         // The name VS Code lists under Preferences: Color Theme.
         vscodeLabel: themeContent.name ?? formatDisplayName(themeName),

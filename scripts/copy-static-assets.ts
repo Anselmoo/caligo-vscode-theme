@@ -7,6 +7,8 @@ import { join } from "node:path";
 
 const ROOT = process.cwd();
 const PUBLIC_DIR = join(ROOT, "public");
+/** Favicon, iOS home-screen icon and link preview image. */
+const ASSETS = ["icon.svg", "icon-512.png", "social-card.png"];
 
 function copyStaticAssets() {
   try {
@@ -15,15 +17,10 @@ function copyStaticAssets() {
       mkdirSync(PUBLIC_DIR, { recursive: true });
     }
 
-    // Copy icon.svg
-    const iconSource = join(ROOT, "images", "icon.svg");
-    const iconTarget = join(PUBLIC_DIR, "icon.svg");
-
-    if (existsSync(iconSource)) {
-      copyFileSync(iconSource, iconTarget);
-      console.log("✅ Copied icon.svg to public/");
-    } else {
-      console.warn(`⚠️  icon.svg not found at ${iconSource}`);
+    // index.html names each of these, so a missing one is an error, not a warning.
+    for (const name of ASSETS) {
+      copyFileSync(join(ROOT, "images", name), join(PUBLIC_DIR, name));
+      console.log(`✅ Copied ${name} to public/`);
     }
   } catch (error) {
     console.error("❌ Failed to copy static assets:", error);

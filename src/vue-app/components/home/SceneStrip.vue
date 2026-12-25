@@ -118,10 +118,12 @@ const scenes = computed(() => {
 }
 
 .strip__rail {
-  padding: 4px var(--gutter) 24px;
+  /* The rail runs to both screen edges, but the first card starts on the page column. */
+  --rail-inset: max(var(--gutter), calc((100% - var(--page-max)) / 2 + var(--gutter)));
+  padding: 4px var(--rail-inset) 24px;
   overflow-x: auto;
   scroll-snap-type: x mandatory;
-  scroll-padding-inline: var(--gutter);
+  scroll-padding-inline: var(--rail-inset);
   scrollbar-width: thin;
   scrollbar-color: color-mix(in oklab, var(--fg0) 30%, transparent) transparent;
 }

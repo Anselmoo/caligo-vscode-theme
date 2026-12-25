@@ -197,6 +197,8 @@ const { currentTheme, themes, seeds, harmonies } = useTheme();
 
 .stage__cmd-text {
   min-width: 0;
+  padding: 0;
+  background: none;
   color: var(--fg1);
   font-family: var(--font-mono);
   font-size: var(--step--1);
@@ -227,7 +229,7 @@ const { currentTheme, themes, seeds, harmonies } = useTheme();
 .stage__badge {
   position: absolute;
   right: clamp(8px, 3%, 28px);
-  bottom: -22px;
+  top: calc(100% + 14px);
   display: inline-flex;
   align-items: center;
   gap: 12px;
@@ -335,8 +337,6 @@ const { currentTheme, themes, seeds, harmonies } = useTheme();
   }
 
   .stage__cmd-text {
-    padding: 0;
-    background: none;
     font-size: 0.78rem;
   }
 }

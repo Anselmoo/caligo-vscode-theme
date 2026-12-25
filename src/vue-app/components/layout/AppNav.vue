@@ -108,6 +108,10 @@ const modeName = computed(() => currentTheme.value?.harmonyLabel ?? "");
   list-style: none;
 }
 
+.nav-links li {
+  margin: 0;
+}
+
 .nav-link {
   display: block;
   padding: 6px 10px;
@@ -224,6 +228,26 @@ const modeName = computed(() => currentTheme.value?.harmonyLabel ?? "");
 
   .theme-chip {
     padding: 0 10px;
+  }
+}
+
+@media (max-width: 360px) {
+  .nav-inner {
+    gap: 6px;
+  }
+
+  .nav-links {
+    gap: 0;
+  }
+
+  .nav-link {
+    padding: 6px 4px;
+    font-size: 0.78rem;
+  }
+
+  .theme-chip {
+    margin-left: 0;
+    padding: 0 8px;
   }
 }
 </style>
