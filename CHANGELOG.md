@@ -5,6 +5,10 @@
 - **terminal**: colour themes for bash, zsh and fish, for all 50 themes: the terminal's sixteen colours, `ls`/`grep`/completion colours, and the zsh and fish command line in the editor's syntax colours. Export them on the site or fetch them from `/shell/`
 - **colors**: the workbench colours new up to VS Code 1.151.1; the coverage gate is pinned to that version
 
+### Changed
+- **wallpapers**: finer detail in all ten scenes: a cratered moon, eroded rock, water, sand ripples, charred bark; Void Ember is rebuilt as a volcanic valley with a crusted lava river
+- **wallpapers**: SVGs are generated one seed per core, and each scene is computed once for its plain and text versions
+
 ### Fixed
 - **colors**: `charts.*` keep the hue their name promises; on teal accents `charts.red` was lime, so failed steps looked passed
 - **site**: homepage layout: wallpaper strip off the page column, nav wider than a 320px screen, palette badge over the editor's status bar, overlapping AA/AAA labels and broken palette names on phones

@@ -4,83 +4,52 @@
  * Concept: volcanic black rock standing in still, dark water. A thin band of
  * last light lies on the horizon ahead-left; three sea stacks of columnar
  * basalt stand to the right of it, so the light rakes across them from
- * behind and every column face turned toward the band catches a glassy,
- * wet sheen while the rest of the rock stays black glass.
+ * behind: broken column faces turned toward the band catch a glassy sheen
+ * while the rest of the rock stays black glass.
+ *
+ * Method: the world is ray-cast into LIGHTNESS FIELDS (one per stack, one for
+ * the sea), and each field is written as nested vector contours (`isobands`).
+ * One path per tone carries any amount of surface detail, so relief costs
+ * bytes only where the tone really changes and the element count stays tiny.
  *
  * World (x right, y up, z away; units ≈ metres):
- *   · Stacks: a few large columns each (5–7-sided prisms, ≈ 0.9–1.6
- *     across, on a jittered hex grid of 1.15), at z 90 / 45 / 25. Every
- *     corner is chamfered (a narrow face with the in-between normal), tall
- *     columns taper slightly. Each column head tilts with only 55 % of the
- *     slope of the stack's convex envelope (two or three spires), so
- *     the outline steps from column to column instead of rising in pointed
- *     saw-teeth; a few columns are broken off lower. A ring of low worn
- *     blocks forms the talus.
- *   · Water: the plane y = 0, a mirror with Schlick–Fresnel reflectance.
- *     Stacks and headland are reflected as the mirrored world (x, −y, z)
- *     through the same camera: lit faces in their own colour, all shadow
- *     faces of a stack in one shadow colour (per-facet tones read as
- *     coloured streaks in the water, review 3D2-02), smeared mostly
- *     vertically by the breeze. The share of the mirror image is the
- *     Fresnel reflectance of each water ROW (its distance f·eye/(y − horizon)),
- *     so the image fades from ≈0.8 at a stack's foot to ≈0.3 near the shore
- *     and never ends in a hard block. No foam strokes on the waterline.
+ *   · Stacks at z 90 / 45 / 25: a height map of basalt columns (Voronoi cells
+ *     of a jittered hex grid). Column tops follow the stack's convex envelope,
+ *     broken off in groups, so the flank is a cascade of stepped columns of
+ *     irregular length and the outline is fractured, not drawn. Columns bend
+ *     and lean slightly with height; cross-joints cut them into blocks, each
+ *     tilted by a degree or two.
+ *   · Sea: the plane y = 0 down to the bottom of the frame, with a wave slope
+ *     spectrum in world space. Slopes that span enough pixels are resolved,
+ *     the rest is integrated as roughness, so near water shows ripples and
+ *     far water only smears, by perspective.
  *   · A low headland far right at z ≈ 170–235 gives the horizon a second plane.
- *   · Beach: a black-sand height field from the bottom of the frame to a
- *     curving shoreline (a cove that recedes toward the band). At the
- *     waterline the wet sand is a film of water that takes the water's own
- *     colour and darkens into sand over a band of varying depth, so the
- *     shore is no crisp full-width edge over a dark strip (lesson 5).
  *
  * Camera: a low eye (1.0) close to the water. Monitor horizon 0.62, focal
  * 1.1 H; tablet horizon 0.60; mobile (portrait) horizon 0.64 with a ~64°
- * lens (focal = W / 1.25), so the near stack sits inside the right edge
- * (≈ 0.94 W) and the band stays in the left sixth. The viewer stands 4.3 from the waterline on monitor and
- * tablet (the bottom of the frame sees only z ≈ 2.9) and 1.6 on mobile.
- * Stacks and band are placed through `project`, never at screen fractions.
+ * lens (focal = W / 1.25), so the near stack sits inside the right edge.
  *
  * Light: the band is an extended source on the horizon (core at azimuth
- * −24°, elevation 3°), sampled as four directions — the core plus its wash
- * at about −17°, −34° and +13° — each with its own weight. Shading is smooth
- * (Gouraud): every ring vertex has a normal (radial, blended with the
- * stack's mass normal), the light is evaluated at each face corner and
- * fitted as an affine function of screen position, which one linear
- * gradient renders exactly. Neighbouring faces therefore agree at their
- * shared edge and the columns read as weathered rounded prisms, not as flat
- * shards (review 3D2-02). Each light sample is switched on above its cast-
- * shadow line from the neighbouring columns over a wide penumbra, and cast
- * shadows keep 30 % of the light (wash and bounce), so a lit flank fades
- * downward instead of ending in a horizontal cut. A high-exponent
- * Blinn-Phong wet specular from the core adds the glassy sheen. The column
- * chamfers continue the colour of the faces below (no lighter cap block),
- * and a dark underlay per stack makes the seams between separately shaded
- * faces read as joints. Ambient is one value per column (not per facet).
+ * −24°, elevation 3°), sampled as four directions with their own cast
+ * shadows. Every rock point is shaded from its normal: the rounded column
+ * wall, the flank it belongs to, its block's tilt and fine weathering. The
+ * glassy glints are the glow itself, mirrored in that normal with Fresnel
+ * reflectance; nothing is painted on top (lesson 3).
  *
- * Atmosphere: haze toward the plum horizon sky, visibility ≈ 105 (the near
- * stack keeps its black-glass key, the far one sinks toward the sky).
- *
- * Personal touch: the band's reflection runs as a soft light path toward
- * the viewer between the stacks, its length and spread taken from the
- * glitter statistics of a nearly still sea, and the wet sand at the cove
- * picks it up once more.
+ * Personal touch: the band's reflection breaks into a soft light path that
+ * widens toward the viewer. It is not drawn: it is the sky mirrored in the
+ * wave slopes, as are the broken images of the stacks.
  */
 import { oklch } from "culori";
 import { mergeBricks } from "../composer.js";
 import { MODE_COMPOSERS } from "../modes/index.js";
 import type { BrickOutput, BrickParams, ComposedWallpaper } from "../types.js";
-import {
-  type Camera,
-  hazeAt,
-  norm3,
-  project,
-  relPath,
-  terrainSlices,
-  type V3,
-  valueNoise2D,
-} from "./scene3d.js";
+import { contour, type Field, isobands, rampByLightness, toneSteps } from "./isobands.js";
+import { type Camera, hazeAt, norm3, project, type V3, valueNoise2D } from "./scene3d.js";
 import {
   fbm1D,
   grainBrick,
+  hashStr,
   keepLightness,
   lightness,
   mix,
@@ -93,11 +62,6 @@ import {
   tone,
 } from "./shared.js";
 
-interface Pt {
-  x: number;
-  y: number;
-}
-
 /** Keep a palette colour's chroma under a cap (hue and lightness unchanged). */
 function capChroma(c: string, maxC: number): string {
   const ch = oklch(c)?.c ?? 0;
@@ -109,8 +73,17 @@ const smooth = (e0: number, e1: number, x: number) => {
   const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
   return t * t * (3 - 2 * t);
 };
-/** Schlick's Fresnel reflectance of water for the cosine of the incidence angle. */
+/** Schlick's Fresnel reflectance (F0 = 0.02, water) for the cosine of the incidence angle. */
 const fresnel = (cos: number) => 0.02 + 0.98 * (1 - Math.max(0, Math.min(1, cos))) ** 5;
+/** Integer hash to [0, 1): a stable random value per (column, block). */
+const hash = (a: number, b: number, c: number) => {
+  let h = Math.imul(a ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(b + 0x3c6ef372, 0xc2b2ae35);
+  h = Math.imul(h ^ (h >>> 13) ^ c, 0x27d4eb2f);
+  h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
+  return ((h ^ (h >>> 13)) >>> 0) / 0x100000000;
+};
+
+// ─── Scalar fields as nested vector contours ─────────────────────────────────
 
 // ─── World: three sea stacks (x, z of the centre; footprint radii; spires) ───
 
@@ -161,159 +134,214 @@ const STACKS: StackSpec[] = [
   },
 ];
 
-/**
- * One basalt column: footprint polygon with chamfered corners, a slight
- * taper (the top ring is drawn in toward the axis), a top on the stack's
- * envelope and a rounded top edge.
- */
-interface Prism {
-  cx: number;
-  cz: number;
-  /** Footprint at the waterline; corners cut, so faces alternate wide/narrow. */
-  ring: Array<[number, number]>;
-  /** The same ring at the top, drawn in by the taper. */
-  ringTop: Array<[number, number]>;
-  /** Top height at each ring vertex and at the shrunken chamfer ring. */
-  tops: number[];
-  inner: Array<[number, number]>;
-  innerTops: number[];
-  cap: number;
-  mean: number;
-  r: number;
-  stack: number;
+interface Column {
+  x: number;
+  z: number;
+  top: number;
+  tiltX: number;
+  tiltZ: number;
+  near: number[];
 }
 
-/**
- * Convex height envelope of a stack at offset (dx, dz) from its centre. `w`
- * scales all distances (the footprint's wobble), so the outline follows the
- * spires instead of a fixed ellipse: no column ends in a vertical cut.
- */
-function envelope(s: StackSpec, dx: number, dz: number, w: number): number {
-  const rho = Math.hypot(dx / s.rx, dz / s.rz) / w;
-  // Massive body: a low convex dome the spires rise out of.
-  let h = rho < 1 ? s.body * (1 - rho * rho) : 0;
-  for (const sp of s.spires) {
-    const d = Math.hypot(dx - sp.dx, dz - sp.dz) / (sp.r * w);
-    // (1 − d²)^1.4: a rounded, convex summit and upper flank (no concave
-    // witch-hat), easing into a slight flare at the foot (the talus) instead
-    // of ending in a vertical cut.
-    if (d < 1) h = Math.max(h, sp.h * (1 - d * d) ** 1.4);
-  }
-  return h;
+interface StackMap {
+  s: StackSpec;
+  cols: Column[];
+  /** Rock height at local (x, z), 0 outside; and the column owning the point. */
+  at: (lx: number, lz: number) => number;
+  owner: (lx: number, lz: number) => number;
+  /** Upper bound of the rock height within ~0.25 of (x, z): empty-space skipping. */
+  bound: (lx: number, lz: number) => number;
+  /** Slope of the smooth envelope (the flank as one mass) at local (x, z). */
+  slope: (lx: number, lz: number) => [number, number];
+  /** Column axes lean and bend with height: local offset at height y. */
+  bend: (y: number) => [number, number];
+  ext: number;
+  extZ: number;
+  g: number;
 }
 
-function buildStack(s: StackSpec, si: number, rng: () => number): Prism[] {
-  // A few large columns (≈ 0.9–1.6 across) instead of a heap of small ones:
-  // at 0.4 the flanks broke into flat-shaded shards (review 3D1-04).
-  const S = 1.15;
-  const outline = fbm1D(rng, 3); // footprint wobble by angle
-  const out: Prism[] = [];
-  const wobble = (dx: number, dz: number) =>
-    1 + 0.1 * outline(Math.atan2(dz / s.rz, dx / s.rx) * 1.3 + si * 5);
-  const ext = Math.max(s.rx, ...s.spires.map(q => Math.abs(q.dx) + q.r)) * 1.25;
-  const extZ = Math.max(s.rz, ...s.spires.map(q => Math.abs(q.dz) + q.r)) * 1.25;
-  const nx = Math.ceil(ext / S);
-  const nz = Math.ceil(extZ / (S * 0.866));
-  for (let j = -nz; j <= nz; j++)
-    for (let i = -nx; i <= nx; i++) {
-      const dx = (i + (j & 1) * 0.5) * S + (rng() - 0.5) * 0.3 * S;
-      const dz = j * S * 0.866 + (rng() - 0.5) * 0.3 * S;
-      const jit = rng();
-      const broken = rng();
-      const sizeR = rng();
-      const k = 5 + Math.floor(rng() * 3);
-      const base = rng() * Math.PI * 2;
-      const angJ = Array.from({ length: k }, () => rng());
-      const radJ = Array.from({ length: k }, () => rng());
-      const capR = rng();
-      const w = wobble(dx, dz);
-      const e = envelope(s, dx, dz, w);
-      // Talus: worn blocks in a sparse ring just outside the rock.
-      const eT = envelope(s, dx, dz, w * 1.14);
-      if (e < 0.25 && eT <= 0) continue;
-      const talus = e < 0.25;
-      if (talus && broken > 0.5) continue;
-      // Tops stay on the one envelope surface (one weathered outline); only
-      // a few columns are broken off lower (a few stepped tops). A column
-      // standing proud read as a block perched on the summit.
-      let off = 0;
-      if (!talus) {
-        off = (jit - 0.5) * 0.1;
-        if (broken < 0.07) off -= 0.5 + 0.6 * jit;
-      }
-      // Slightly irregular widths, a few wider columns.
-      const r = 0.56 * S * (0.86 + 0.4 * sizeR ** 2) * (talus ? 0.6 : 1);
-      const poly: Array<[number, number]> = [];
-      for (let q = 0; q < k; q++) {
-        const th = base + (2 * Math.PI * q) / k + (angJ[q] - 0.5) * 0.4 * ((2 * Math.PI) / k);
-        const rr = r * (0.9 + 0.2 * radJ[q]);
-        poly.push([s.x + dx + rr * Math.cos(th), s.z + dz + rr * Math.sin(th)]);
-      }
-      // Chamfered corners: each vertex is cut back along both edges, so a
-      // narrow face with the in-between normal rounds every column edge.
-      const cut = talus ? 0.3 : 0.17;
-      const ring: Array<[number, number]> = [];
-      for (let q = 0; q < k; q++) {
-        const [px, pz] = poly[q];
-        const [ax, az] = poly[(q + k - 1) % k];
-        const [bx, bz] = poly[(q + 1) % k];
-        ring.push([px + (ax - px) * cut, pz + (az - pz) * cut]);
-        ring.push([px + (bx - px) * cut, pz + (bz - pz) * cut]);
-      }
-      const cx = s.x + dx;
-      const cz = s.z + dz;
-      const talusH = 0.1 + Math.min(0.5, 0.14 * eT) * (0.4 + 0.6 * jit);
-      const topAt = (x: number, z: number) => {
-        if (talus) return talusH;
-        const ddx = x - s.x;
-        const ddz = z - s.z;
-        return Math.max(0.15, envelope(s, ddx, ddz, wobble(ddx, ddz)) + off);
-      };
-      // Weathering tapers tall columns a little toward their tops.
-      const taper = talus ? 0.8 : 1 - 0.07 * Math.min(1, e / 6) - 0.03 * jit;
-      const ringTop = ring.map(([x, z]) => [cx + (x - cx) * taper, cz + (z - cz) * taper]) as Array<
-        [number, number]
-      >;
-      // Column heads tilt with only 55 % of the envelope's slope, so the
-      // outline steps from column to column like basalt instead of rising in
-      // pointed saw-teeth (review 3D2-02); level heads (30 %) read as
-      // castle crenellations.
-      const hc = topAt(cx, cz);
-      const tops = ringTop.map(([x, z]) => (talus ? hc : hc + 0.55 * (topAt(x, z) - hc)));
-      const shrink = talus ? 0.45 : 0.6; // talus blocks are worn round
-      const inner = ringTop.map(([x, z]) => [
-        cx + (x - cx) * shrink,
-        cz + (z - cz) * shrink,
-      ]) as Array<[number, number]>;
-      // The rounded top edge: wider than before, so column heads read soft.
-      const cap = talus
-        ? 0.55 * Math.min(...tops)
-        : Math.min(0.2, 0.1 + 0.08 * capR, 0.3 * Math.min(...tops));
-      const innerTops = inner.map(([x, z], q) =>
-        talus ? tops[q] + cap * 0.3 : Math.max(hc + 0.55 * (topAt(x, z) - hc), tops[q] - cap * 0.4)
-      );
-      const mean = tops.reduce((a, b) => a + b, 0) / tops.length;
-      out.push({ cx, cz, ring, ringTop, tops, inner, innerTops, cap, mean, r, stack: si });
+/** Basalt as a height map: Voronoi columns under a fractured convex envelope. */
+function buildStack(
+  s: StackSpec,
+  si: number,
+  rng: () => number,
+  size: number,
+  g: number
+): StackMap {
+  const coarse = valueNoise2D(rng, 32);
+  const breaks = valueNoise2D(rng, 32);
+  const mass = (dx: number, dz: number) => {
+    const w =
+      1 + 0.17 * coarse(dx * 0.42 + si * 7, dz * 0.42 + 3) + 0.08 * coarse(dx * 1.1, dz * 1.1);
+    const rho = Math.hypot(dx / s.rx, dz / s.rz) / w;
+    let h = rho < 1 ? s.body * (1 - rho * rho) : 0;
+    for (const sp of s.spires) {
+      const d = Math.hypot(dx - sp.dx, dz - sp.dz) / (sp.r * w);
+      // Convex shoulders, steep flanks (no concave witch-hat).
+      if (d < 1) h = Math.max(h, sp.h * (1 - d ** 2.3) ** 1.15);
     }
-  return out;
-}
-
-/** Monotone-chain convex hull of screen points. */
-function hull(pts: Pt[]): Pt[] {
-  const p = [...pts].sort((a, b) => a.x - b.x || a.y - b.y);
-  const cr = (o: Pt, a: Pt, b: Pt) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
-  const lo: Pt[] = [];
-  for (const q of p) {
-    while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop();
-    lo.push(q);
-  }
-  const up: Pt[] = [];
-  for (let i = p.length - 1; i >= 0; i--) {
-    const q = p[i];
-    while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop();
-    up.push(q);
-  }
-  return [...lo.slice(0, -1), ...up.slice(0, -1)];
+    return h;
+  };
+  const ext = Math.max(s.rx, ...s.spires.map(q => Math.abs(q.dx) + q.r)) * 1.3;
+  const extZ = Math.max(s.rz, ...s.spires.map(q => Math.abs(q.dz) + q.r)) * 1.3;
+  // Buttresses: columns break off in clusters, each with its own level, so the
+  // flank is a few steep cliffs with ledges, not an even staircase.
+  const BIG = 1.55;
+  const big: Array<{ x: number; z: number; e: number; drop: number; tx: number; tz: number }> = [];
+  for (let j = -5; j <= 5; j++)
+    for (let i = -5; i <= 5; i++) {
+      const x = (i + (j & 1) * 0.5) * BIG + (rng() - 0.5) * 0.9 * BIG;
+      const z = j * BIG * 0.866 + (rng() - 0.5) * 0.9 * BIG;
+      const drop = rng() ** 2 * 1.5;
+      big.push({ x, z, e: mass(x, z), drop, tx: (rng() - 0.5) * 0.9, tz: (rng() - 0.5) * 0.9 });
+    }
+  const cluster = (x: number, z: number) =>
+    big.reduce((a, b) => (Math.hypot(b.x - x, b.z - z) < Math.hypot(a.x - x, a.z - z) ? b : a));
+  const ni = Math.ceil(ext / size) + 2;
+  const nj = Math.ceil(extZ / (size * 0.866)) + 2;
+  const wi = 2 * ni + 1;
+  const wj = 2 * nj + 1;
+  const cols: Column[] = [];
+  for (let j = -nj; j <= nj; j++)
+    for (let i = -ni; i <= ni; i++) {
+      const x = (i + (j & 1) * 0.5) * size + (rng() - 0.5) * 0.62 * size;
+      const z = j * size * 0.866 + (rng() - 0.5) * 0.62 * size;
+      const jit = rng();
+      const odd = rng();
+      const e = mass(x, z);
+      let top = 0;
+      if (e > 0.12) {
+        const b = cluster(x, z);
+        const br = breaks(x * 0.9 + 11, z * 0.9 + 5);
+        const loss =
+          0.8 * smooth(0.2, 0.8, br) + 0.34 * jit ** 2 + (odd < 0.1 ? 0.3 + 1.1 * jit : 0);
+        const level = 0.5 * e + 0.5 * Math.min(b.e, e + 0.8) - b.drop;
+        const lean = b.tx * (x - b.x) + b.tz * (z - b.z);
+        top = Math.max(0.15 + 0.5 * jit, level + lean - loss * Math.min(1, e / 3));
+      } else if (mass(x * 0.86, z * 0.86) > 0.12 && odd < 0.4) top = 0.08 + 0.42 * jit * jit; // talus
+      cols.push({
+        x,
+        z,
+        top,
+        tiltX: (rng() - 0.5) * 1.5,
+        tiltZ: (rng() - 0.5) * 1.5,
+        near: [],
+      });
+    }
+  const ci = (i: number, j: number) => j * wi + i;
+  for (let j = 0; j < wj; j++)
+    for (let i = 0; i < wi; i++) {
+      const c = cols[ci(i, j)];
+      for (let b = Math.max(0, j - 2); b <= Math.min(wj - 1, j + 2); b++)
+        for (let a = Math.max(0, i - 2); a <= Math.min(wi - 1, i + 2); a++) {
+          const o = cols[ci(a, b)];
+          if (o !== c && Math.hypot(o.x - c.x, o.z - c.z) < 2 * size) c.near.push(ci(a, b));
+        }
+    }
+  const mx = Math.ceil((2 * ext) / g) + 1;
+  const mz = Math.ceil((2 * extZ) / g) + 1;
+  const hm = new Float32Array(mx * mz);
+  const id = new Int32Array(mx * mz);
+  for (let q = 0; q < mz; q++)
+    for (let p = 0; p < mx; p++) {
+      const lx = -ext + p * g;
+      const lz = -extZ + q * g;
+      const j0 = Math.round(lz / (size * 0.866)) + nj;
+      const i0 = Math.round(lx / size) + ni;
+      let f1 = 1e9;
+      let f2 = 1e9;
+      let own = 0;
+      for (let b = Math.max(0, j0 - 2); b <= Math.min(wj - 1, j0 + 2); b++)
+        for (let a = Math.max(0, i0 - 2); a <= Math.min(wi - 1, i0 + 2); a++) {
+          const c = cols[ci(a, b)];
+          const d = Math.hypot(lx - c.x, lz - c.z);
+          if (d < f1) {
+            f2 = f1;
+            f1 = d;
+            own = ci(a, b);
+          } else if (d < f2) f2 = d;
+        }
+      const c = cols[own];
+      id[q * mx + p] = own;
+      hm[q * mx + p] = c.top
+        ? Math.max(
+            0.03,
+            c.top +
+              Math.min(1, c.top) * (c.tiltX * (lx - c.x) + c.tiltZ * (lz - c.z)) -
+              0.07 * Math.min(1, c.top) * Math.exp(-(f2 - f1) / (0.12 * size))
+          )
+        : 0;
+    }
+  // Envelope on a coarse grid; its central differences are the flank's slope.
+  const G = 0.12;
+  const sw = Math.ceil((2 * ext) / G) + 1;
+  const sh = Math.ceil((2 * extZ) / G) + 1;
+  const env = new Float32Array(sw * sh);
+  for (let q = 0; q < sh; q++)
+    for (let p = 0; p < sw; p++) env[q * sw + p] = mass(-ext + p * G, -extZ + q * G);
+  const envAt = (p: number, q: number) =>
+    env[Math.max(0, Math.min(sh - 1, q)) * sw + Math.max(0, Math.min(sw - 1, p))];
+  const B = 0.25;
+  const bw = Math.ceil((2 * ext) / B) + 1;
+  const bh = Math.ceil((2 * extZ) / B) + 1;
+  const cell = new Float32Array(bw * bh);
+  for (let q = 0; q < mz; q++)
+    for (let p = 0; p < mx; p++) {
+      const k = Math.floor((q * g) / B) * bw + Math.floor((p * g) / B);
+      cell[k] = Math.max(cell[k], hm[q * mx + p]);
+    }
+  const roof = new Float32Array(bw * bh);
+  for (let q = 0; q < bh; q++)
+    for (let p = 0; p < bw; p++)
+      for (let b = Math.max(0, q - 1); b <= Math.min(bh - 1, q + 1); b++)
+        for (let a = Math.max(0, p - 1); a <= Math.min(bw - 1, p + 1); a++)
+          roof[q * bw + p] = Math.max(roof[q * bw + p], cell[b * bw + a]);
+  const idx = (lx: number, lz: number) => {
+    const p = Math.round((lx + ext) / g);
+    const q = Math.round((lz + extZ) / g);
+    return p < 0 || q < 0 || p >= mx || q >= mz ? -1 : q * mx + p;
+  };
+  const leanX = (rng() - 0.5) * 0.09;
+  const leanZ = (rng() - 0.5) * 0.06;
+  const ph = rng() * 6;
+  return {
+    s,
+    cols,
+    at: (lx, lz) => {
+      const k = idx(lx, lz);
+      return k < 0 ? 0 : hm[k];
+    },
+    owner: (lx, lz) => {
+      const k = idx(lx, lz);
+      return k < 0 ? -1 : id[k];
+    },
+    bound: (lx, lz) => {
+      const p = Math.floor((lx + ext) / B);
+      const q = Math.floor((lz + extZ) / B);
+      // Just outside the map the first cells may still be reached by a step.
+      if (p < -1 || q < -1 || p > bw || q > bh) return 0;
+      return roof[Math.max(0, Math.min(bh - 1, q)) * bw + Math.max(0, Math.min(bw - 1, p))];
+    },
+    slope: (lx, lz) => {
+      const fp = (lx + ext) / G;
+      const fq = (lz + extZ) / G;
+      const p = Math.floor(fp);
+      const q = Math.floor(fq);
+      const u = fp - p;
+      const w = fq - q;
+      const lerp = (d: (a: number, b: number) => number) =>
+        (d(p, q) * (1 - u) + d(p + 1, q) * u) * (1 - w) +
+        (d(p, q + 1) * (1 - u) + d(p + 1, q + 1) * u) * w;
+      return [
+        lerp((a, b) => envAt(a + 3, b) - envAt(a - 3, b)) / (6 * G),
+        lerp((a, b) => envAt(a, b + 3) - envAt(a, b - 3)) / (6 * G),
+      ];
+    },
+    bend: y => [leanX * y + 0.1 * Math.sin(y * 0.55 + ph), leanZ * y],
+    ext,
+    extZ,
+    g,
+  };
 }
 
 export function obsidianGlowMotif(p: BrickParams): ComposedWallpaper {
@@ -345,7 +373,6 @@ export function obsidianGlowMotif(p: BrickParams): ComposedWallpaper {
     ? { W, H, horizon: 0.64, eye: 1, focal: W / 1.25 }
     : { W, H, horizon: tablet ? 0.6 : 0.62, eye: 1, focal: 1.1 * H };
   const hY = cam.horizon * H;
-  const camPos: V3 = [0, cam.eye, 0];
   const az = Math.atan(-0.45); // the band: ahead-left
   const elev = (3 * Math.PI) / 180;
   const L: V3 = [Math.sin(az) * Math.cos(elev), Math.sin(elev), Math.cos(az) * Math.cos(elev)];
@@ -365,18 +392,18 @@ export function obsidianGlowMotif(p: BrickParams): ComposedWallpaper {
     const dir: V3 = [Math.sin(a) * Math.cos(elev), Math.sin(elev), Math.cos(a) * Math.cos(elev)];
     return { dir, h: norm3([dir[0], 0, dir[2]]), w: w / 2.27 };
   });
-  const atm = { haze: horizonSky, visibility: 105, max: 0.65 };
+  const atm = { haze: horizonSky, visibility: 150, max: 0.65 };
   const bandX = project(cam, [Math.sin(az) * 1000, 0, Math.cos(az) * 1000]).x;
-  // The viewer's distance to the waterline (nearer on the tall mobile frame).
-  const d0 = portrait ? 1.6 : 4.3;
 
   const layers: BrickOutput[] = [];
 
   // ── Sky (kept from the approved scene, now relative to the horizon) ───────
   const skyStops: Array<[number, string]> = [
     [0, zenith],
-    [Math.min(0.4, cam.horizon - 0.15), mix(zenith, c.bg, 0.8)],
-    [cam.horizon - 0.12, mix(c.bg, horizonSky, 0.55)],
+    // Already lifted at the height of the near stack's summit, so the rock
+    // stands against it instead of dissolving.
+    [0.24, mix(zenith, c.bg, 0.92)],
+    [cam.horizon - 0.12, mix(c.bg, horizonSky, 0.6)],
     [cam.horizon, horizonSky],
     [1, horizonSky],
   ];
@@ -422,7 +449,8 @@ export function obsidianGlowMotif(p: BrickParams): ComposedWallpaper {
       rng: key("stars"),
     })
   );
-  const bandH = Math.min(H * 0.1, W * 0.056);
+  // Tall enough for the whole glow (a shorter rect cut it on portrait frames).
+  const bandH = Math.max(Math.min(H * 0.1, W * 0.056), bandR * 0.14);
   layers.push({
     elements: `<rect x="0" y="${n(hY - bandH)}" width="${W}" height="${n(bandH)}" fill="url(#og-band)"/>
 <rect x="0" y="${n(hY - H * 0.015)}" width="${W}" height="${n(H * 0.015)}" fill="url(#og-core)"/>`,
@@ -462,640 +490,428 @@ export function obsidianGlowMotif(p: BrickParams): ComposedWallpaper {
     layers.push({ defs: defs.join("\n"), elements: els.join("") });
   }
 
-  // ── Water: a Fresnel mirror of the sky ────────────────────────────────────
-  // Per row the water reflects the sky at the mirrored elevation; Schlick's
-  // reflectance falls from ~0.9 at the horizon to ~0.3 at our feet, so the
-  // near water is darker. Scaled by 0.88 so a faint horizon line remains.
+  // ── Headland: a low hazy ridge far right ──────────────────────────────────
+  const headTop = new Float32Array(Math.ceil(W) + 1).fill(hY);
+  const headZ = 200;
+  const headCol = mix(rock, atm.haze, hazeAt(atm, headZ));
+  let headland = "";
   {
-    const stops: string[] = [];
-    for (let i = 0; i <= 16; i++) {
-      const t = (i / 16) ** 2;
-      const y = hY + (H - hY) * t;
-      const dy = Math.max(0.5, y - hY);
-      const z = (cam.focal * cam.eye) / dy;
-      const R = 0.88 * fresnel(cam.eye / Math.hypot(cam.eye, z));
-      const col = mix(waterLow, skyAt(Math.max(0, (2 * hY - y) / H)), R);
-      stops.push(`<stop offset="${n(t, 4)}" stop-color="${col}"/>`);
+    const wob = fbm1D(key("headland"), 4);
+    const up: Array<{ x: number; y: number }> = [];
+    for (let k = 0; k <= 60; k++) {
+      const t = k / 60;
+      const hgt =
+        4.6 * Math.sin(Math.PI * Math.min(1, t * 1.3)) ** 0.7 * (1 + 0.16 * wob(t * 9)) +
+        0.35 * wob(t * 26 + 40) * smooth(0, 0.1, t);
+      const q = project(cam, [55 + 150 * t, Math.max(0, hgt), 235 - 65 * t]);
+      up.push(q);
+      if (q.x > W * 1.1) break;
     }
-    layers.push({
-      defs: `<linearGradient id="og-water" x1="0" y1="${n(hY)}" x2="0" y2="${H}" gradientUnits="userSpaceOnUse">${stops.join("")}</linearGradient>`,
-      // The band halo is symmetric about the horizon, so the same gradients
-      // drawn below the line are its mirror image (dimmed by the Fresnel R).
-      elements: `<rect x="0" y="${n(hY)}" width="${W}" height="${n(H - hY)}" fill="url(#og-water)"/>
-<rect x="0" y="${n(hY)}" width="${W}" height="${n(bandH)}" fill="url(#og-band)" opacity="0.7"/>
-<rect x="0" y="${n(hY)}" width="${W}" height="${n(H * 0.015)}" fill="url(#og-core)" opacity="0.6"/>`,
-    });
+    for (let k = 1; k < up.length; k++)
+      for (let x = Math.max(0, Math.ceil(up[k - 1].x)); x <= Math.min(W, up[k].x); x++)
+        headTop[x] =
+          up[k - 1].y + ((up[k].y - up[k - 1].y) * (x - up[k - 1].x)) / (up[k].x - up[k - 1].x);
+    const foot = hY + (cam.focal * cam.eye) / headZ;
+    headland = `<path d="${smoothPath(up)}V${n(foot)}H${n(up[0].x)}Z" fill="${headCol}"/>`;
   }
 
-  // ── The light path (personal touch) ───────────────────────────────────────
-  // Glitter statistics (Cox–Munk) of a nearly still sea, slope rms SIGMA:
-  // for a water point and the view vector V, a facet reflects the band when
-  // its normal is the half vector of V and S; the chance of that slope gives
-  // the radiance. The band is an extended source (azimuth spread, elevation
-  // 0.4°–2.5°), integrated over a few directions. Per screen row we keep the
-  // centroid, spread and peak, and paint one soft ellipse there: the path is
-  // long and narrow far away and widens toward the viewer, by derivation.
-  {
-    const SIGMA = 0.05;
-    const srcs: Array<{ s: V3; w: number }> = [];
-    for (let a = -4; a <= 4; a++)
-      for (const [e, we] of [
-        [0.4, 0.5],
-        [1.2, 0.35],
-        [2.5, 0.15],
-      ]) {
-        const aa = az + (a / 4) * 0.09;
-        const ee = (e * Math.PI) / 180;
-        srcs.push({
-          s: [Math.sin(aa) * Math.cos(ee), Math.sin(ee), Math.cos(aa) * Math.cos(ee)],
-          w: we * Math.exp(-((a / 2) ** 2)),
-        });
+  // ── Stacks: ray-cast each column height map into a lightness field ────────
+  const lRock = lightness(rock);
+  const lSky = lightness(horizonSky);
+  const lLit = lightness(litRock);
+  const lSheen = lightness(sheen);
+  const lHaze = lightness(atm.haze);
+  const step = portrait ? 2 : Math.max(2, (3 * W) / 3840);
+  const salt = hashStr(`${p.seedId}-${p.harmonyMode}-obsidian-glow-blocks`);
+  /** The glow as a mirror sees it: direction → brightness 0…1. */
+  const glowAt = (r: V3) => {
+    const da = Math.atan2(r[0], r[2]) - az;
+    const el = Math.abs(r[1]) / Math.hypot(r[0], r[2]);
+    return (
+      Math.exp(-((el / 0.3) ** 2)) *
+      (0.8 * Math.exp(-((da / 0.3) ** 2)) + 0.3 * Math.exp(-((da / 0.95) ** 2)))
+    );
+  };
+
+  interface StackImage {
+    f: Field;
+    cov: Float32Array;
+    map: StackMap;
+  }
+  const images: StackImage[] = STACKS.map((s, si) => {
+    const pxPer = cam.focal / s.z;
+    const map = buildStack(
+      s,
+      si,
+      key(`stack${si}`),
+      [0.5, 0.42, 0.37][si],
+      Math.max(0.03, 2.6 / pxPer)
+    );
+    const weather = valueNoise2D(key(`weather${si}`), 64);
+    const bump = valueNoise2D(key(`bump${si}`), 64);
+    const zF = s.z - map.extZ;
+    const zB = s.z + map.extZ;
+    const topH = Math.max(...map.cols.map(c => c.top)) + 0.4;
+    const x0 = Math.floor(W / 2 + (cam.focal * (s.x - map.ext - 0.6)) / zF) - 4;
+    const x1 = W / 2 + (cam.focal * (s.x + map.ext + 0.6)) / zF + 4;
+    const y0 = Math.floor(hY - (cam.focal * (topH - cam.eye)) / zF) - 4;
+    const y1 = hY + (cam.focal * cam.eye) / zF + 4;
+    const nx = Math.ceil((x1 - x0) / step) + 1;
+    const ny = Math.ceil((y1 - y0) / step) + 1;
+    const v = new Float32Array(nx * ny);
+    const cov = new Float32Array(nx * ny);
+    const hz = hazeAt(atm, s.z);
+    const dz = map.g * 0.9;
+
+    /** Occlusion of the light at local point (lx, y, lz) toward horizontal direction h. */
+    const shadow = (lx: number, y: number, lz: number, h: V3) => {
+      let over = -1;
+      for (let t = 0.1; t < 7; t += 0.07 + t * 0.05) {
+        const ox = lx + h[0] * t;
+        const oz = lz + h[2] * t;
+        if (Math.abs(ox) > map.ext || Math.abs(oz) > map.extZ) break;
+        over = Math.max(over, (map.at(ox, oz) - y - t * tanE) / (0.35 + 0.12 * t));
+        if (over > 1) break;
       }
-    const glitter = (X: number, z: number) => {
-      const V = norm3([-X, cam.eye, -z]);
-      let sum = 0;
-      for (const { s, w } of srcs) {
-        const h = norm3([V[0] + s[0], V[1] + s[1], V[2] + s[2]]);
-        if (h[1] <= 0) continue;
-        const sx = h[0] / h[1];
-        const sz = h[2] / h[1];
-        const pr = Math.exp(-(sx * sx + sz * sz) / (2 * SIGMA * SIGMA));
-        sum += (w * pr * fresnel(dot3(V, h))) / (h[1] ** 4 * Math.max(0.02, V[1]));
-      }
-      return sum;
+      return 1 - 0.9 * smooth(-0.15, 0.9, over);
     };
-    const shoreY = hY + (cam.focal * cam.eye) / d0;
-    const rows: Array<{ y: number; x: number; sd: number; I: number }> = [];
-    const K = 22;
-    for (let k = 0; k < K; k++) {
-      const t = (k + 0.5) / K;
-      const y = hY + (shoreY - hY) * t ** 1.5;
-      const z = (cam.focal * cam.eye) / (y - hY);
-      let s0 = 0;
-      let s1 = 0;
-      let s2 = 0;
-      let peak = 0;
-      for (let q = -60; q <= 60; q++) {
-        const sx = bandX + (q / 60) * W * 0.35;
-        const X = ((sx - W * (cam.cx ?? 0.5)) * z) / cam.focal;
-        const g = glitter(X, z);
-        s0 += g;
-        s1 += g * sx;
-        s2 += g * sx * sx;
-        peak = Math.max(peak, g);
+
+    const shadeHit = (wx: number, y: number, wz: number, d: V3): number => {
+      const [bx, bz] = map.bend(y);
+      const lx = wx - s.x - bx;
+      const lz = wz - s.z - bz;
+      const id = map.owner(lx, lz);
+      const c = map.cols[Math.max(0, id)];
+      // Rounded column wall: soft maximum over the bisector planes.
+      let nxw = 0;
+      let nzw = 0;
+      let wsum = 0;
+      for (const k of c.near) {
+        const o = map.cols[k];
+        const ex = o.x - c.x;
+        const ez = o.z - c.z;
+        const l = Math.hypot(ex, ez);
+        const pd = ((lx - c.x) * ex + (lz - c.z) * ez) / l - l / 2;
+        const w = Math.exp(pd / 0.012);
+        nxw += (w * ex) / l;
+        nzw += (w * ez) / l;
+        wsum += w;
       }
-      if (s0 <= 0) continue;
-      const mx = s1 / s0;
-      rows.push({ y, x: mx, sd: Math.sqrt(Math.max(1, s2 / s0 - mx * mx)), I: peak });
-    }
-    const Imax = Math.max(...rows.map(r => r.I));
-    const defs: string[] = [];
-    const els: string[] = [];
-    rows.forEach((r, k) => {
-      // Tone-map the radiance; fade fully before the shore and the text box.
-      const fade = 1 - smooth(0.82, 1, (r.y - hY) / (shoreY - hY));
-      const op = 0.3 * (1 - Math.exp((-3 * r.I) / Imax)) * fade;
-      if (op < 0.004) return;
-      const gap = k + 1 < rows.length ? rows[k + 1].y - r.y : r.y - rows[k - 1].y;
-      const rx = Math.max(W * 0.02, 2.4 * r.sd);
-      const ry = Math.max(gap * 2.2, H * 0.006);
-      const id = `og-pt${k}`;
-      defs.push(`<radialGradient id="${id}" cx="${n(r.x)}" cy="${n(r.y)}" r="${n(rx)}" gradientTransform="translate(0 ${n(r.y * (1 - ry / rx))}) scale(1 ${n(ry / rx, 4)})" gradientUnits="userSpaceOnUse">
-  <stop offset="0" stop-color="${band}" stop-opacity="${n(op, 3)}"/>
-  <stop offset="0.45" stop-color="${band}" stop-opacity="${n(op * 0.4, 3)}"/>
-  <stop offset="1" stop-color="${band}" stop-opacity="0"/>
-</radialGradient>`);
-      els.push(
-        `<rect x="${n(r.x - rx)}" y="${n(r.y - ry)}" width="${n(rx * 2)}" height="${n(ry * 2)}" fill="url(#${id})"/>`
-      );
-    });
-    layers.push({ defs: defs.join("\n"), elements: `<g id="og-path">${els.join("")}</g>` });
-  }
-
-  // ── Headland: a low hazy ridge far right, and its reflection ──────────────
-  {
-    const hrng = key("headland");
-    const wob = fbm1D(hrng, 3);
-    const top: V3[] = [];
-    const foot: V3[] = [];
-    for (let k = 0; k <= 24; k++) {
-      const t = k / 24;
-      const x = 55 + 150 * t;
-      const z = 235 - 65 * t;
-      const hgt = 4.6 * Math.sin(Math.PI * Math.min(1, t * 1.3)) ** 0.7 + 0.5 * wob(t * 5);
-      top.push([x, Math.max(0, hgt), z]);
-      foot.push([x, 0, z]);
-    }
-    const hz = hazeAt(atm, 200);
-    const col = mix(rock, atm.haze, hz);
-    const refl = mix(skyAt(cam.horizon), col, 0.55);
-    const up = top.map(q => project(cam, q)).filter(q => q.x < W * 1.2);
-    const dn = top.map(q => project(cam, [q[0], -q[1], q[2]])).filter(q => q.x < W * 1.2);
-    const base = foot.map(q => project(cam, q)).filter(q => q.x < W * 1.2);
-    const close = [...base]
-      .reverse()
-      .map(q => `L${n(q.x)},${n(q.y)}`)
-      .join("");
-    // The mirror image is smeared vertically by the slight swell, so its
-    // lower edge never reads as a second, hard band.
-    const ry0 = Math.min(...base.map(q => q.y));
-    const ry1 = Math.max(...dn.map(q => q.y));
-    const sy = H * 0.003;
-    layers.push({
-      defs: `<filter id="og-hdb" filterUnits="userSpaceOnUse" x="${n(Math.min(...base.map(q => q.x)) - 20)}" y="${n(ry0 - 4 * sy)}" width="${n(W * 1.2)}" height="${n(ry1 - ry0 + 8 * sy)}"><feGaussianBlur stdDeviation="${n(sy * 0.3)} ${n(sy)}"/></filter>`,
-      elements: `<path d="${smoothPath(dn)}${close}Z" fill="${refl}" filter="url(#og-hdb)"/>
-<path d="${smoothPath(up)}${close}Z" fill="${col}"/>`,
-    });
-  }
-
-  // ── Stacks: build the columns, then shade every face from its normal ──────
-  const prisms = STACKS.flatMap((s, si) => buildStack(s, si, key(`stack${si}`)));
-  // Hidden columns are not drawn but still cast shadows (kept for the rays).
-  const allPrisms = [...prisms];
-  // Painter's order: far → near by plan distance from the eye.
-  prisms.sort((a, b) => Math.hypot(b.cx, b.cz) - Math.hypot(a.cx, a.cz));
-
-  // Cull columns that nearer columns hide completely (bytes only where seen):
-  // walk near → far keeping, per screen column, the covered span.
-  {
-    const covTop = new Float32Array(W + 1).fill(Number.POSITIVE_INFINITY);
-    const covBot = new Float32Array(W + 1).fill(Number.NEGATIVE_INFINITY);
-    const hidden = new Set<Prism>();
-    for (let i = prisms.length - 1; i >= 0; i--) {
-      const pr = prisms[i];
-      const pts = [
-        ...pr.ring.map(([x, z]) => project(cam, [x, 0, z])),
-        ...pr.ringTop.map(([x, z], q) => project(cam, [x, pr.tops[q], z])),
-        ...pr.inner.map(([x, z], q) => project(cam, [x, pr.innerTops[q], z])),
-      ];
-      const hl = hull(pts);
-      const x0 = Math.max(0, Math.ceil(Math.min(...hl.map(q => q.x))));
-      const x1 = Math.min(W, Math.floor(Math.max(...hl.map(q => q.x))));
-      const tp: number[] = [];
-      const bt: number[] = [];
-      for (let x = x0; x <= x1; x++) {
-        let lo = Number.POSITIVE_INFINITY;
-        let hi = Number.NEGATIVE_INFINITY;
-        for (let e = 0; e < hl.length; e++) {
-          const a = hl[e];
-          const b = hl[(e + 1) % hl.length];
-          if ((a.x - x) * (b.x - x) > 0 || a.x === b.x) continue;
-          const y = a.y + ((b.y - a.y) * (x - a.x)) / (b.x - a.x);
-          lo = Math.min(lo, y);
-          hi = Math.max(hi, y);
-        }
-        tp.push(lo);
-        bt.push(hi);
-      }
-      let covered = x1 >= x0;
-      for (let x = x0; x <= x1 && covered; x++)
-        if (!(covTop[x] <= tp[x - x0] - 1 && covBot[x] >= bt[x - x0] + 1)) covered = false;
-      if (covered && x1 - x0 > 0) hidden.add(pr);
-      for (let x = x0; x <= x1; x++) {
-        if (!Number.isFinite(tp[x - x0])) continue;
-        covTop[x] = Math.min(covTop[x], tp[x - x0]);
-        covBot[x] = Math.max(covBot[x], bt[x - x0]);
-      }
-    }
-    for (let i = prisms.length - 1; i >= 0; i--) if (hidden.has(prisms[i])) prisms.splice(i, 1);
-  }
-
-  // Cast shadows: a ray from a face toward the band; any column it passes
-  // shades the face up to that column's top minus the light's climb.
-  const shadowHeight = (self: Prism, px: number, pz: number, Lh: V3) => {
-    let hs = 0;
-    for (const o of allPrisms) {
-      if (o === self || o.stack !== self.stack) continue;
-      const ox = o.cx - px;
-      const oz = o.cz - pz;
-      const t = ox * Lh[0] + oz * Lh[2];
-      if (t <= 0) continue;
-      const perp = Math.abs(ox * Lh[2] - oz * Lh[0]);
-      if (perp > o.r * 0.9) continue;
-      hs = Math.max(hs, o.mean - t * tanE);
-    }
-    return hs;
-  };
-
-  const stackZ = STACKS.map(s => s.z);
-  const stackTop = STACKS.map(s => Math.max(s.body, ...s.spires.map(q => q.h)));
-  const yOf = (si: number, h: number) => hY + (cam.focal * (cam.eye - h)) / stackZ[si];
-  // Faint sky ambient: faces turned toward the band see more of its glow;
-  // lower rock sees less sky (occlusion by the cluster). Kept small so
-  // shadow faces merge into black glass (lesson 10). One value per column
-  // (from the stack's mass normal there): a value per facet gave every facet
-  // its own tone, and in the water those tones became coloured streaks
-  // (review 3D2-02).
-  const ambient = (nrm: V3, jit: number) =>
-    Math.round(
-      (0.08 +
-        0.12 * Math.max(0, 0.35 + 0.65 * dot3(nrm, Lh)) ** 1.5 +
-        0.25 * Math.max(0, nrm[1]) +
-        jit) *
-        50
-    ) / 50;
-  const shadowCol = (si: number, amb: number, h: number) =>
-    mix(
-      mix(rock, horizonSky, amb * (0.6 + 0.4 * smooth(0, stackTop[si], h))),
-      atm.haze,
-      hazeAt(atm, stackZ[si])
-    );
-  /** Rock under ambient `amb`, irradiance `s` and the face's wet specular term. */
-  const rockCol = (si: number, amb: number, h: number, s: number, spec: number) => {
-    const lit = Math.min(1, s * 2.2);
-    let col = mix(rock, horizonSky, amb * (0.6 + 0.4 * smooth(0, stackTop[si], h)));
-    col = mix(col, litRock, lit);
-    col = mix(col, sheen, Math.min(0.5, spec * 0.75 * lit));
-    return mix(col, atm.haze, hazeAt(atm, stackZ[si]));
-  };
-  // Cast-shadow line of each light sample on a face (turned along nrm).
-  const shadowLines = (pr: Prism, nrm: V3, px: number, pz: number, top: number) =>
-    LIGHTS.map(l => (dot3(nrm, l.dir) > 0.02 ? shadowHeight(pr, px, pz, l.h) : top + 1));
-  // Irradiance at a face corner from its vertex normal: each sample switched
-  // on above its shadow line over a wide penumbra (a broad source on
-  // weathered columns), so a lit flank fades out downward instead of ending
-  // in a horizontal cut (review 3D2-02). Cast shadows keep 30 % of the
-  // light (the band's wash reaches round a column, and the lit wet rock
-  // bounces it), so a shadowed column in front of a lit one is a soft dark
-  // joint, not a black crescent cut into it.
-  const irr = (nv: V3, h: number, hs: number[]) =>
-    LIGHTS.reduce(
-      (e, l, i) =>
-        e +
-        l.w *
-          Math.max(0, dot3(nv, l.dir)) *
-          (hs[i] <= 0.05 ? 1 : 0.3 + 0.7 * smooth(hs[i] - 0.5, hs[i] + 1.2, h)),
-      0
-    );
-
-  const defs: string[] = [];
-  const sharedGrad = new Map<string, string>();
-  const shared = (si: number, amb: number) => {
-    const id = `og-g${si}-${Math.round(amb * 50)}`;
-    if (!sharedGrad.has(id))
-      sharedGrad.set(
-        id,
-        `<linearGradient id="${id}" x1="0" y1="${n(yOf(si, stackTop[si]))}" x2="0" y2="${n(yOf(si, 0))}" gradientUnits="userSpaceOnUse">${[
-          0, 0.35, 0.7, 1,
-        ]
-          .map(
-            f => `<stop offset="${f}" stop-color="${shadowCol(si, amb, stackTop[si] * (1 - f))}"/>`
-          )
-          .join("")}</linearGradient>`
-      );
-    return `url(#${id})`;
-  };
-
-  /**
-   * Smooth (Gouraud) shading across one face: the light parameter `t` is
-   * known at the face's corners; it is fitted as an affine function of
-   * screen position, which one linear gradient renders exactly, so faces
-   * meeting at a column edge share its colour and no facet reads as a flat
-   * shard (review 3D2-02).
-   */
-  let quadId = 0;
-  const shadeQuad = (cs: Pt[], t: number[], colour: (t: number) => string): string => {
-    const m = cs.length;
-    const mx = cs.reduce((a, q) => a + q.x, 0) / m;
-    const my = cs.reduce((a, q) => a + q.y, 0) / m;
-    const mt = t.reduce((a, v) => a + v, 0) / m;
-    let sxx = 0;
-    let sxy = 0;
-    let syy = 0;
-    let sxt = 0;
-    let syt = 0;
-    cs.forEach((q, i) => {
-      const dx = q.x - mx;
-      const dy = q.y - my;
-      sxx += dx * dx;
-      sxy += dx * dy;
-      syy += dy * dy;
-      sxt += dx * (t[i] - mt);
-      syt += dy * (t[i] - mt);
-    });
-    const det = sxx * syy - sxy * sxy;
-    const t0 = Math.min(...t);
-    const t1 = Math.max(...t);
-    if (t1 - t0 < 0.004 || det < 1e-6 * (sxx + syy) ** 2) return colour(mt);
-    const bx = (sxt * syy - syt * sxy) / det;
-    const by = (syt * sxx - sxt * sxy) / det;
-    const g2 = bx * bx + by * by;
-    if (g2 < 1e-14) return colour(mt);
-    const c0 = colour(t0);
-    const c1 = colour(t1);
-    if (c0 === c1) return c0;
-    const id = `og-q${quadId++}`;
-    defs.push(
-      `<linearGradient id="${id}" x1="${n(mx + ((t0 - mt) * bx) / g2)}" y1="${n(my + ((t0 - mt) * by) / g2)}" x2="${n(mx + ((t1 - mt) * bx) / g2)}" y2="${n(my + ((t1 - mt) * by) / g2)}" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="${c0}"/><stop offset=".5" stop-color="${colour((t0 + t1) / 2)}"/><stop offset="1" stop-color="${c1}"/></linearGradient>`
-    );
-    return `url(#${id})`;
-  };
-
-  interface Face {
-    pts: V3[];
-    fill: string;
-    /** Flat colour for the mirrored (reflected) copy; "" = the stack's shadow. */
-    flat: string;
-    mirrorVisible: boolean;
-    stack: number;
-  }
-  const faces: Face[] = [];
-  const ambSum = STACKS.map(() => ({ a: 0, n: 0 }));
-  const frng = key("faces");
-  const prj = (q: V3) => project(cam, q);
-  for (const pr of prisms) {
-    const k = pr.ring.length;
-    const jit = (frng() - 0.5) * 0.03;
-    const local: Array<Face & { d: number }> = [];
-    const centre: V3 = [pr.cx, 0, pr.cz];
-    // The stack's mass normal here: outward from the stack's axis and
-    // tilted up by its taper. Blended into every normal, so a flank turned
-    // to the band lights as one mass and the joints read as subtle grooves.
-    const st = STACKS[pr.stack];
-    const out0 = norm3([(pr.cx - st.x) / st.rx ** 2, 0, (pr.cz - st.z) / st.rz ** 2]);
-    const mass = norm3([out0[0], 0.35, out0[2]]);
-    const amb = ambient(mass, jit);
-    ambSum[pr.stack].a += amb;
-    ambSum[pr.stack].n++;
-    // Vertex normals: radial at each ring vertex, blended with the mass
-    // normal, so the light turns smoothly round the column (a weathered,
-    // rounded prism) and neighbouring faces agree at their shared edge.
-    const vn = pr.ring.map(([x, z]) => {
-      const r = norm3([x - pr.cx, 0, z - pr.cz]);
-      return norm3([0.4 * r[0] + 0.6 * mass[0], 0.6 * mass[1], 0.4 * r[2] + 0.6 * mass[2]]);
-    });
-    const top = Math.max(...pr.tops);
-    for (let q = 0; q < k; q++) {
-      const q2 = (q + 1) % k;
-      const [ax, az0] = pr.ring[q];
-      const [bx, bz] = pr.ring[q2];
-      const [ax2, az2] = pr.ringTop[q];
-      const [bx2, bz2] = pr.ringTop[q2];
-      const tA = pr.tops[q] - pr.cap;
-      const tB = pr.tops[q2] - pr.cap;
-      const mx = (ax + bx) / 2;
-      const mz = (az0 + bz) / 2;
-      // True facet normal of the tapered face (leans up a little).
-      const u: V3 = [bx - ax, 0, bz - az0];
-      const v: V3 = [ax2 - ax, tA, az2 - az0];
-      let facet = norm3([
-        u[1] * v[2] - u[2] * v[1],
-        u[2] * v[0] - u[0] * v[2],
-        u[0] * v[1] - u[1] * v[0],
-      ]);
-      if (facet[0] * (mx - centre[0]) + facet[2] * (mz - centre[2]) < 0)
-        facet = [-facet[0], -facet[1], -facet[2]];
+      const wall: V3 = wsum > 0 ? norm3([nxw, 0, nzw]) : [0, 0, -1];
+      // The flank as one mass.
+      const [gx, gz] = map.slope(lx, lz);
+      const flank = norm3([-gx, 0.9, -gz]);
+      // Blocks between cross-joints, each tilted a little.
+      const len = 0.55 + 1.1 * hash(id, 1, salt);
+      const bq = y / len + hash(id, 2, salt);
+      const block = Math.floor(bq);
+      const fr = bq - block;
+      const joint = Math.min(fr, 1 - fr) * len;
+      const tx = hash(id, block * 3 + 10, salt) - 0.5;
+      const ty = hash(id, block * 3 + 11, salt) - 0.5;
+      const across = lx * 0.8 - lz * 0.6;
+      const wear = 0.5 + 0.5 * weather(across * 0.9 + 9, y * 0.55);
+      const m = 0.12 + 0.55 * wear ** 1.5;
+      const rim = smooth(0.09, 0, c.top - y);
+      const b1 = bump(across * 5, y * 2.6) + 0.6 * bump(across * 12 + 5, y * 7);
+      const b2 = bump(across * 5 + 31, y * 2.6 + 17) + 0.6 * bump(across * 12 + 40, y * 7 + 9);
       const nrm = norm3([
-        0.3 * facet[0] + 0.7 * mass[0],
-        0.3 * facet[1] + 0.7 * mass[1],
-        0.3 * facet[2] + 0.7 * mass[2],
+        wall[0] * (1 - m) + flank[0] * m + 0.34 * tx + 0.13 * b1,
+        flank[1] * m + 0.34 * ty + 0.13 * b2 + 0.8 * rim,
+        wall[2] * (1 - m) + flank[2] * m - 0.1 * tx,
       ]);
-      const midH = (tA + tB) / 4;
-      const toCam = norm3([camPos[0] - mx, camPos[1] - midH, camPos[2] - mz]);
-      const toMir = norm3([camPos[0] - mx, -camPos[1] - midH, camPos[2] - mz]);
-      const vis = dot3(facet, toCam) > 0;
-      const mVis = dot3(facet, toMir) > 0;
-      if (!vis && !mVis) continue;
-      const pts: V3[] = [
-        [ax, 0, az0],
-        [bx, 0, bz],
-        [bx2, tB, bz2],
-        [ax2, tA, az2],
-      ];
-      const hs = shadowLines(pr, nrm, mx + nrm[0] * 0.02, mz + nrm[2] * 0.02, top);
-      const sC = [irr(vn[q], 0, hs), irr(vn[q2], 0, hs), irr(vn[q2], tB, hs), irr(vn[q], tA, hs)];
-      let fill: string;
-      let flat = "";
-      if (Math.max(...sC) > 0.01) {
-        const Hv = norm3([L[0] + toCam[0], L[1] + toCam[1], L[2] + toCam[2]]);
-        const spec = Math.max(0, dot3(nrm, Hv)) ** 48;
-        const colour = (s: number) => rockCol(pr.stack, amb, midH * 1.2, s, spec);
-        fill = vis ? shadeQuad(pts.map(prj), sC, colour) : "";
-        flat = colour(sC.reduce((a2, b2) => a2 + b2, 0) / 4);
-      } else fill = shared(pr.stack, amb);
-      local.push({
-        pts,
-        fill: vis ? fill : "",
-        flat,
-        mirrorVisible: mVis,
-        stack: pr.stack,
-        d: Math.hypot(mx, mz),
-      });
-    }
-    // Chamfer faces: the rounded column edge. They continue the colour of the
-    // side faces below them (same vertex normals, a whisper of sky), so the
-    // head of a column never reads as a separate lighter cap block.
-    const hsTop = shadowLines(pr, mass, pr.cx, pr.cz, top);
-    for (let q = 0; q < k; q++) {
-      const q2 = (q + 1) % k;
-      const [ax, az0] = pr.ringTop[q];
-      const [bx, bz] = pr.ringTop[q2];
-      const [cx2, cz2] = pr.inner[q2];
-      const [dx2, dz2] = pr.inner[q];
-      const pts: V3[] = [
-        [ax, pr.tops[q] - pr.cap, az0],
-        [bx, pr.tops[q2] - pr.cap, bz],
-        [cx2, pr.innerTops[q2], cz2],
-        [dx2, pr.innerTops[q], dz2],
-      ];
-      const u: V3 = [pts[1][0] - pts[0][0], pts[1][1] - pts[0][1], pts[1][2] - pts[0][2]];
-      const v: V3 = [pts[3][0] - pts[0][0], pts[3][1] - pts[0][1], pts[3][2] - pts[0][2]];
-      let nrm = norm3([
-        u[1] * v[2] - u[2] * v[1],
-        u[2] * v[0] - u[0] * v[2],
-        u[0] * v[1] - u[1] * v[0],
-      ]);
-      if (nrm[1] < 0) nrm = [-nrm[0], -nrm[1], -nrm[2]];
-      const m: V3 = [(ax + cx2) / 2, (pts[0][1] + pts[2][1]) / 2, (az0 + cz2) / 2];
-      const toCam = norm3([camPos[0] - m[0], camPos[1] - m[1], camPos[2] - m[2]]);
-      if (dot3(nrm, toCam) <= 0) continue;
-      const sC = [
-        irr(vn[q], pr.tops[q], hsTop),
-        irr(vn[q2], pr.tops[q2], hsTop),
-        irr(vn[q2], pr.innerTops[q2], hsTop),
-        irr(vn[q], pr.innerTops[q], hsTop),
-      ];
-      const colour = (s: number) => rockCol(pr.stack, amb + 0.02, m[1], s, 0);
-      const fill = shadeQuad(pts.map(prj), sC, colour);
-      local.push({ pts, fill, flat: "", mirrorVisible: false, stack: pr.stack, d: 0 });
-    }
-    // Low talus columns show their top from above the eye line.
-    if (Math.max(...pr.innerTops) < cam.eye - 0.05) {
-      const pts = pr.inner.map(([x, z], q) => [x, pr.innerTops[q], z] as V3);
-      local.push({
-        pts,
-        fill: shadowCol(pr.stack, amb, pr.innerTops[0]),
-        flat: "",
-        mirrorVisible: false,
-        stack: pr.stack,
-        d: -1,
-      });
-    }
-    // Side faces back to front, then chamfers and caps on top.
-    const sides = local.filter(f => f.d > 0).sort((a, b) => b.d - a.d);
-    faces.push(...sides, ...local.filter(f => f.d === 0), ...local.filter(f => f.d < 0));
-  }
-  // One shadow colour per stack for its mirrored shadow faces: the reflection
-  // carries only the stack's own tones, darkened, never per-facet streaks.
-  const stackShadow = STACKS.map((_, si) =>
-    shadowCol(si, ambSum[si].n ? ambSum[si].a / ambSum[si].n : 0.1, stackTop[si] * 0.5)
-  );
-
-  // Paint: consecutive faces of one fill share one path element.
-  const paint = (list: Array<{ pts: Pt[]; fill: string }>) => {
-    const out: string[] = [];
-    let cur = "";
-    let d = "";
-    for (const f of list) {
-      if (!f.fill) continue;
-      if (f.fill !== cur && d) {
-        out.push(`<path d="${d}" fill="${cur}"/>`);
-        d = "";
+      // Light samples with their own cast shadows.
+      const sx = lx + wall[0] * 0.06;
+      const sz = lz + wall[2] * 0.06;
+      let dif = 0;
+      let open = 0;
+      for (const l of LIGHTS) {
+        const lam = dot3(nrm, l.dir);
+        const sh = shadow(sx, y, sz, l.h);
+        dif += l.w * Math.max(0, lam) * sh;
+        open += l.w * sh;
       }
-      cur = f.fill;
-      d += `${relPath(f.pts)}Z`;
-    }
-    if (d) out.push(`<path d="${d}" fill="${cur}"/>`);
-    return out.join("");
-  };
-
-  // Reflections: the mirrored world (x, −y, z) through the same camera, each
-  // face in its own colour (the lit rim mirrors too). Physically the share of
-  // the mirror image in the water is the Fresnel reflectance of the WATER
-  // POINT, not of the stack: a row at screen y sees water at distance
-  // z_w = f·eye/(y − horizon), and R(z_w) falls from ≈0.8 at the stack's foot
-  // to ≈0.3 near the shore. So the image fades with distance below the
-  // waterline by derivation (one luminance mask per frame), and the near
-  // stack's long mirror image dies out before the beach instead of ending in
-  // a straight-bottomed block. The breeze smears it mostly vertically.
-  const shoreY0 = hY + (cam.focal * cam.eye) / d0;
-  {
-    const stops: string[] = [];
-    for (let i = 0; i <= 12; i++) {
-      const t = i / 12;
-      const y = hY + (shoreY0 - hY) * t ** 1.6;
-      const zw = (cam.focal * cam.eye) / Math.max(0.5, y - hY);
-      const R = 0.92 * fresnel(cam.eye / Math.hypot(cam.eye, zw));
-      stops.push(
-        `<stop offset="${n((y - hY) / (shoreY0 - hY), 4)}" stop-color="white" stop-opacity="${n(Math.min(1, R), 3)}"/>`
-      );
-    }
-    defs.push(
-      `<linearGradient id="og-rf" x1="0" y1="${n(hY)}" x2="0" y2="${n(shoreY0)}" gradientUnits="userSpaceOnUse">${stops.join("")}</linearGradient>`,
-      `<mask id="og-rm" maskUnits="userSpaceOnUse" x="0" y="${n(hY)}" width="${W}" height="${n(H - hY)}"><rect x="0" y="${n(hY)}" width="${W}" height="${n(H - hY)}" fill="url(#og-rf)"/></mask>`
-    );
-  }
-  const reflEls: string[] = [];
-  STACKS.forEach((s, si) => {
-    const list = faces
-      .filter(f => f.stack === si && f.mirrorVisible)
-      .map(f => ({
-        pts: f.pts.map(q => project(cam, [q[0], -q[1], q[2]])),
-        // The water darkens what it mirrors a little.
-        fill: mix(waterLow, f.flat || stackShadow[si], 0.85),
-      }));
-    if (!list.length) return;
-    const all = list.flatMap(f => f.pts);
-    const bx0 = Math.min(...all.map(q => q.x));
-    const bx1 = Math.max(...all.map(q => q.x));
-    const by0 = Math.min(...all.map(q => q.y));
-    const by1 = Math.min(H, Math.max(...all.map(q => q.y)));
-    const sx = H * 0.0014;
-    const sy = H * 0.006 * (25 / s.z) ** 0.3;
-    const id = `og-rb${si}`;
-    defs.push(
-      `<filter id="${id}" filterUnits="userSpaceOnUse" x="${n(bx0 - 4 * sx)}" y="${n(by0 - 4 * sy)}" width="${n(bx1 - bx0 + 8 * sx)}" height="${n(by1 - by0 + 8 * sy)}"><feGaussianBlur stdDeviation="${n(sx)} ${n(sy)}"/></filter>`
-    );
-    reflEls.push(`<g filter="url(#${id})">${paint(list)}</g>`);
-  });
-  layers.push({ defs: "", elements: `<g id="og-refl" mask="url(#og-rm)">${reflEls.join("")}</g>` });
-
-  // Per stack, far to near: a dark underlay of all its faces first, so the
-  // anti-aliased seams between separately shaded faces show black glass (a
-  // joint), never the sky behind.
-  const bodies = STACKS.map((_, si) => si)
-    .sort((a, b) => stackZ[b] - stackZ[a])
-    .map(si => {
-      const own = faces.filter(f => f.stack === si && f.fill);
-      if (!own.length) return "";
-      const under = own.map(f => `${relPath(f.pts.map(prj))}Z`).join("");
-      return `<path d="${under}" fill="${stackShadow[si]}"/>${paint(own.map(f => ({ pts: f.pts.map(prj), fill: f.fill })))}`;
-    })
-    .join("");
-  layers.push({
-    defs: [...defs, ...sharedGrad.values()].join("\n"),
-    elements: `<g id="og-stacks">${bodies}</g>`,
-  });
-
-  // ── Beach: black sand from the frame's bottom to a curving shoreline ──────
-  // The shoreline is a world curve z_s(x): a cove that recedes toward the
-  // band. The sand is a low height field shaded by the same light, with a
-  // wet band near the water whose Blinn-Phong sheen picks up the band.
-  {
-    const brng = key("beach");
-    const wob = fbm1D(brng, 3);
-    const relief = valueNoise2D(brng, 64);
-    const zs = (x: number) =>
-      d0 *
-      (1 +
-        0.1 * smooth(-0.1, -0.9, x / d0) +
-        0.04 * wob(x / d0 + 3) +
-        0.06 * smooth(0.4, 1.2, x / d0));
-    const sand = keepLightness(shade(rock, 0.9), 0.03, 0.05);
-    const wetSand = mix(sand, waterLow, 0.35);
-    const shore: Pt[] = [];
-    for (let k = 0; k <= 40; k++) {
-      const sx = -0.02 * W + (k / 40) * 1.04 * W;
-      let X = ((sx - W * 0.5) * d0) / cam.focal;
-      for (let it = 0; it < 4; it++) X = ((sx - W * 0.5) * zs(X)) / cam.focal;
-      shore.push(project(cam, [X, 0, zs(X)]));
-    }
-    const zFar = Math.max(...shore.map(q => (cam.focal * cam.eye) / (q.y - hY))) + 0.3;
-    const zNear = ((cam.focal * cam.eye) / (H - hY)) * 0.9;
-    const height = (x: number, z: number) =>
-      0.03 * (zs(x) - z) + 0.018 * relief(x * 2.2, z * 2.2) + 0.03 * relief(x * 0.5 + 9, z * 0.5);
-    // The water's colour at screen row y (the og-water gradient, unhazed).
-    const waterAt = (y: number) => {
-      const zw = (cam.focal * cam.eye) / Math.max(0.5, y - hY);
-      const R = 0.88 * fresnel(cam.eye / Math.hypot(cam.eye, zw));
-      return mix(waterLow, skyAt(Math.max(0, (2 * hY - y) / H)), R);
+      // Ambient occlusion: how much rock stands around this point.
+      let block8 = 0;
+      for (let k = 0; k < 8; k++) {
+        const th = (k * Math.PI) / 4;
+        if (map.at(sx + 0.34 * Math.cos(th), sz + 0.34 * Math.sin(th)) > y + 0.1) block8++;
+      }
+      const ao = 1 - 0.75 * smooth(3.5, 8, block8);
+      const crack = 1 - 0.55 * smooth(0.05, 0.005, joint) * wear;
+      // Sky dome: the glow's half of the sky is brighter, zenith is dark.
+      const side = (1 + dot3(nrm, Lh)) / 2;
+      const amb = (0.16 + 0.95 * side ** 1.7 + 0.22 * Math.max(0, nrm[1])) * ao * crack;
+      // Glass: the glow mirrored in this normal.
+      const cos = Math.max(0, -dot3(d, nrm));
+      const dn = 2 * dot3(d, nrm);
+      const refl: V3 = [d[0] - dn * nrm[0], d[1] - dn * nrm[1], d[2] - dn * nrm[2]];
+      const wet = smooth(0.7, 0.05, y);
+      const gloss = (0.05 + 0.95 * (1 - cos) ** 4) * glowAt(refl) * open * crack;
+      const lit = 1 - Math.exp(-3.1 * dif * crack * (1 - 0.35 * wet));
+      let L0 = lRock + 0.62 * (lSky - lRock) * amb * (1 - 0.4 * wet);
+      L0 += (lLit - lRock) * lit;
+      L0 += (lSheen - L0) * Math.min(0.85, gloss * (2.6 + 1.4 * wet));
+      return L0 + (lHaze - L0) * hz;
     };
-    const beach = terrainSlices({
-      id: "og-bch",
-      cam,
-      atm,
-      height,
-      light: L,
-      zNear,
-      zFar,
-      candidates: 1500,
-      maxBand: 6 * (W / 3840),
-      samples: 200,
-      tolerance: 0.012,
-      surface: (lam, x, z, h, nrm) => {
-        const wet = 1 - smooth(0.05 * d0, 0.35 * d0, zs(x) - z);
-        const V = norm3([-x, cam.eye - h, -z]);
-        const Hv = norm3([L[0] + V[0], L[1] + V[1], L[2] + V[2]]);
-        // Kept faint: the sheen falls inside the text box on monitor.
-        const spec = Math.max(0, dot3(nrm, Hv)) ** 90;
-        const dry = mix(sand, horizonSky, 0.08 + 0.5 * lam);
-        const sandCol = mix(mix(dry, wetSand, wet), band, Math.min(0.1, spec * wet * 0.3));
-        // At the waterline the wet sand is a film of water: it takes the
-        // water's own colour and darkens into sand over a band of varying
-        // depth, so the shore is no crisp edge over a uniform dark strip
-        // (lesson 5, review 3D2-02).
-        const film = 1 - smooth(0, (0.1 + 0.08 * (wob(x / d0 + 7) + 1)) * d0, zs(x) - z);
-        return mix(sandCol, waterAt(project(cam, [x, h, z]).y), 0.95 * film);
-      },
-    });
-    const clipD = `${smoothPath(shore)}L${n(W * 1.02)},${H}L${n(-W * 0.02)},${H}Z`;
-    // No foam strokes on the waterline: thin bright crescents read as drawn
-    // lines (lesson 1, review 3D1-05). The wet band's own sheen (above)
-    // carries the shore, soft on both sides.
+
+    const cast = (sx: number, sy: number): number => {
+      const kx = (sx - W / 2) / cam.focal;
+      const ky = (hY - sy) / cam.focal;
+      for (let z = zF; z < zB; z += dz) {
+        const y = cam.eye + ky * z;
+        if (y < 0) return -1;
+        if (y > topH) return -1;
+        const [bx, bz] = map.bend(y);
+        if (y > map.bound(kx * z - s.x - bx, z - s.z - bz)) {
+          z += 0.2;
+          continue;
+        }
+        if (y > map.at(kx * z - s.x - bx, z - s.z - bz)) continue;
+        // Refine the entry point.
+        let a = z - dz;
+        let b = z;
+        for (let k = 0; k < 4; k++) {
+          const mz = (a + b) / 2;
+          if (cam.eye + ky * mz > map.at(kx * mz - s.x - bx, mz - s.z - bz)) a = mz;
+          else b = mz;
+        }
+        return shadeHit(kx * b, cam.eye + ky * b, b, norm3([kx, ky, 1]));
+      }
+      return -1;
+    };
+    // One ray per node, then 2 × 2 where it differs from a neighbour: smooth
+    // outlines and block edges.
+    const probe = new Float32Array(nx * ny);
+    for (let j = 0; j < ny; j++)
+      for (let i = 0; i < nx; i++) probe[j * nx + i] = cast(x0 + i * step, y0 + j * step);
+    for (let j = 0; j < ny; j++)
+      for (let i = 0; i < nx; i++) {
+        const own = probe[j * nx + i];
+        let edge = false;
+        for (let b = Math.max(0, j - 1); b <= Math.min(ny - 1, j + 1) && !edge; b++)
+          for (let a = Math.max(0, i - 1); a <= Math.min(nx - 1, i + 1) && !edge; a++)
+            edge = Math.abs(probe[b * nx + a] - own) > 0.02;
+        let sum = 0;
+        let hit = 0;
+        for (let k = 0; k < (edge ? 4 : 0); k++) {
+          const l = cast(
+            x0 + (i + (k & 1 ? 0.25 : -0.25)) * step,
+            y0 + (j + (k & 2 ? 0.25 : -0.25)) * step
+          );
+          if (l >= 0) {
+            sum += l;
+            hit++;
+          }
+        }
+        cov[j * nx + i] = edge ? hit / 4 : own >= 0 ? 1 : 0;
+        v[j * nx + i] = edge ? (hit ? sum / hit : -1) : own;
+      }
+    // Carry the tones two nodes past the outline; the outline itself clips them.
+    for (let pass = 0; pass < 2; pass++) {
+      const src = v.slice();
+      for (let j = 0; j < ny; j++)
+        for (let i = 0; i < nx; i++) {
+          if (src[j * nx + i] >= 0) continue;
+          let sum = 0;
+          let cnt = 0;
+          for (let b = -1; b <= 1; b++)
+            for (let a = -1; a <= 1; a++) {
+              if (i + a < 0 || j + b < 0 || i + a >= nx || j + b >= ny) continue;
+              const q = src[(j + b) * nx + i + a];
+              if (q >= 0) {
+                sum += q;
+                cnt++;
+              }
+            }
+          if (cnt) v[j * nx + i] = sum / cnt;
+        }
+    }
+    return { f: { v, nx, ny, x0, y0, dx: step, dy: step }, cov, map };
+  });
+
+  // ── The sea: sky, headland and stacks mirrored in the wave slopes ─────────
+  {
+    const wrng = key("waves");
+    // Slope spectrum: wavelength (m), rms slope, crest stretch, heading.
+    const waves = [
+      { l: 2.6, a: 0.008, st: 2.6, th: 0.1 },
+      { l: 1.2, a: 0.013, st: 2.4, th: -0.16 },
+      { l: 0.6, a: 0.036, st: 2.2, th: 0.24 },
+      { l: 0.3, a: 0.046, st: 2, th: -0.3 },
+      { l: 0.15, a: 0.042, st: 1.8, th: 0.12 },
+    ].map(w => ({
+      ...w,
+      c: Math.cos(w.th),
+      s: Math.sin(w.th),
+      nz: valueNoise2D(wrng, 64),
+      nx: valueNoise2D(wrng, 64),
+    }));
+    const wind = valueNoise2D(wrng, 64);
+    const rag = valueNoise2D(wrng, 64);
+    const rag2 = valueNoise2D(wrng, 64);
+    const surf = valueNoise2D(wrng, 64);
+    const cube = (l: number) => l * l * l;
+    const lLow = cube(lightness(waterLow));
+    const lBand = lightness(band);
+    const lLight = lightness(light);
+    const lHead = cube(lightness(headCol));
+    const skyLut = Float32Array.from({ length: 257 }, (_, i) => lightness(skyAt(i / 256)));
+    const falloff = (stops: Array<[number, number]>, r: number) => {
+      for (let i = 1; i < stops.length; i++)
+        if (r <= stops[i][0]) {
+          const f0 = (r - stops[i - 1][0]) / (stops[i][0] - stops[i - 1][0]);
+          return stops[i - 1][1] + (stops[i][1] - stops[i - 1][1]) * f0;
+        }
+      return 0;
+    };
+    /** Sky light (cubed lightness ≈ linear) at screen point (sx, sy) above the horizon. */
+    const skyLight = (sx: number, sy: number) => {
+      const xi = Math.round(sx);
+      if (xi >= 0 && xi <= W && sy > headTop[xi]) return lHead;
+      let l = skyLut[Math.max(0, Math.min(256, Math.round((sy / H) * 256)))];
+      const dx = (sx - bandX) / bandR;
+      const dy = (hY - sy) / bandR;
+      const r1 = Math.hypot(dx, dy / 0.14);
+      if (r1 < 1)
+        l +=
+          (lBand - l) *
+          falloff(
+            [
+              [0, 0.55],
+              [0.25, 0.3],
+              [0.55, 0.08],
+              [1, 0],
+            ],
+            r1
+          );
+      // The core is brighter than paper white can show; its mirror image keeps that energy.
+      const r2 = Math.hypot(dx / 0.2, dy / 0.036);
+      return cube(l) + 1.25 * cube(lLight) * Math.exp(-r2 * r2);
+    };
+    const STR = 15;
+    const quant = (q: number) => Math.log(q / (1 - q)) / 1.814; // ≈ normal quantile
+    const dxC = Math.max(4, (8 * W) / 3840);
+    const dyC = portrait ? 3 : Math.max(2.5, (4 * W) / 3840);
+    const nx = Math.ceil(W / dxC) + 1;
+    const ny = Math.ceil((H - hY) / dyC) + 1;
+    const v = new Float32Array(nx * ny);
+    for (let j = 0; j < ny; j++) {
+      const sy = hY + Math.max(0.4, j) * dyC;
+      const z = (cam.focal * cam.eye) / (sy - hY);
+      const foot = (z * z * dyC) / (cam.focal * cam.eye);
+      for (let i = 0; i < nx; i++) {
+        const sx = i * dxC;
+        const X = ((sx - W / 2) * z) / cam.focal;
+        // Cat's paws: slow patches of calmer and rougher water.
+        const gust = 0.75 + 0.45 * wind(X / 9 + 4, z / 13) + 0.25 * wind(X / 3.1 + 20, z / 4.7);
+        let gz = 0;
+        let gxx = 0;
+        // Capillary ripples no frame resolves: without them near facets mirror
+        // the glow as closed rings.
+        let rest = 0.056 ** 2;
+        for (const w of waves) {
+          const k = smooth(1.6, 4.5, w.l / foot);
+          if (k > 0) {
+            const px = (X * w.c - z * w.s) / (w.l * w.st);
+            const pz = (X * w.s + z * w.c) / w.l;
+            gz += 2.4 * w.a * k * w.nz(px, pz);
+            gxx += 1.3 * w.a * k * w.nx(px, pz);
+          }
+          rest += w.a * w.a * (1 - k * k);
+        }
+        // Surf: disturbed water and thin froth where rock stands close.
+        let froth = 0;
+        for (const im of images) {
+          const { map } = im;
+          const lx = X - map.s.x;
+          const lz = z - map.s.z;
+          if (Math.abs(lx) > map.ext + 1.2 || Math.abs(lz) > map.extZ + 1.2) continue;
+          let near = 0;
+          for (let k = 0; k < 12; k++) {
+            const th = (k * Math.PI) / 6;
+            const rr = k & 1 ? 0.45 : 1.15;
+            if (map.at(lx + rr * Math.cos(th), lz + rr * Math.sin(th)) > 0) near++;
+          }
+          froth = Math.max(froth, near / 12);
+        }
+        gz *= gust;
+        gxx *= gust;
+        const sig = Math.sqrt(rest) * 0.62 * gust + 0.05 * froth;
+        const r = Math.hypot(X, cam.eye, z);
+        const d: V3 = [X / r, -cam.eye / r, z / r];
+        // Unresolved ripples: stratified slopes, shifted by a ripple-shaped noise.
+        const o1 = 0.5 + 0.49 * rag(sx / (dxC * 5.5), (sy - hY) / (dyC * 1.6));
+        const o2 = 0.5 + 0.49 * rag2(sx / (dxC * 4), (sy - hY) / (dyC * 1.8));
+        let e = 0;
+        for (let k = 0; k < STR; k++) {
+          const sz = gz + sig * quant((k + o1) / STR);
+          const sX = gxx + 0.7 * sig * quant((((k * 4) % STR) + o2) / STR);
+          const nl = Math.hypot(sX, 1, sz);
+          const dn = (-d[0] * sX + d[1] - d[2] * sz) / nl;
+          const rx = d[0] + (2 * dn * sX) / nl;
+          const ry = Math.abs(d[1] - (2 * dn) / nl);
+          const rz = Math.max(1e-3, d[2] + (2 * dn * sz) / nl);
+          const F = 0.94 * fresnel(Math.max(0.01, -dn));
+          let env = -1;
+          for (let q = images.length - 1; q >= 0 && env < 0; q--) {
+            const im = images[q];
+            const zs = im.map.s.z - 0.45 * im.map.s.rz;
+            if (zs <= z) continue;
+            const hx = X + (rx / rz) * (zs - z);
+            const hy = (ry / rz) * (zs - z);
+            const fi = Math.round((W / 2 + (cam.focal * hx) / zs - im.f.x0) / step);
+            const fj = Math.round((hY + (cam.focal * (cam.eye - hy)) / zs - im.f.y0) / step);
+            if (fi < 0 || fj < 0 || fi >= im.f.nx || fj >= im.f.ny) continue;
+            const id = fj * im.f.nx + fi;
+            if (im.cov[id] > 0.5) env = cube(im.f.v[id]);
+          }
+          if (env < 0) env = skyLight(W / 2 + (cam.focal * rx) / rz, hY - (cam.focal * ry) / rz);
+          e += F * env + (1 - F) * lLow;
+        }
+        let l = Math.cbrt(e / STR);
+        if (froth > 0) {
+          const q = surf(X * 1.6, z * 0.9) + 0.6 * surf(X * 4.3 + 9, z * 2.4);
+          l += 0.2 * smooth(0.03, 0.5, froth) * smooth(-0.2, 0.9, q);
+        }
+        v[j * nx + i] = l;
+      }
+    }
+    const f: Field = { v, nx, ny, x0: 0, y0: hY, dx: dxC, dy: dyC };
+    let lo = 1;
+    let hi = 0;
+    for (const l of v) {
+      lo = Math.min(lo, l);
+      hi = Math.max(hi, l);
+    }
+    const colour = rampByLightness([shade(waterLow, 0.6), waterLow, horizonSky, band, light]);
     layers.push({
-      defs: `${beach.defs}
-<clipPath id="og-bcl"><path d="${clipD}"/></clipPath>`,
-      elements: `<g clip-path="url(#og-bcl)">${beach.elements}</g>`,
+      defs: "",
+      elements: `<rect x="0" y="${n(hY)}" width="${W}" height="${n(H - hY)}" fill="${colour(lo)}"/>
+<g id="og-sea" transform="scale(.5)">${isobands(f, toneSteps(lo + 0.004, hi, 0.0085), colour, 0.4, dxC * dyC * 1.5)}</g>`,
+    });
+  }
+  layers.push({ elements: headland });
+
+  // ── Paint the stacks, far to near ─────────────────────────────────────────
+  {
+    const rockRamp = rampByLightness([rock, horizonSky, litRock, sheen]);
+    const defs: string[] = [];
+    const els = images.map((im, si) => {
+      const outline = contour({ ...im.f, v: im.cov }, 0.49, 0.25, 12);
+      let lo = 1;
+      let hi = 0;
+      for (const l of im.f.v)
+        if (l >= 0) {
+          lo = Math.min(lo, l);
+          hi = Math.max(hi, l);
+        }
+      defs.push(`<clipPath id="og-sc${si}"><path d="${outline}"/></clipPath>`);
+      return `<path d="${outline}" fill="${rockRamp(lo)}"/><g clip-path="url(#og-sc${si})">${isobands(im.f, toneSteps(lo + 0.004, hi, 0.0095), rockRamp, 0.35, step * step * 1.2)}</g>`;
+    });
+    layers.push({
+      defs: defs.join(""),
+      elements: `<g id="og-stacks" transform="scale(.5)">${els.join("")}</g>`,
     });
   }
 

@@ -59,7 +59,7 @@ export const SEED_SCENES: Readonly<Record<string, SceneFn>> = {
   MidnightAtelier: midnightAtelierMotif, // midnight-atelier.ts — full moon over a lake, one lit window
   NebulaNight: nebulaNightMotif, // nebula-night.ts     — Milky Way over a dark plain
   ObsidianGlow: obsidianGlowMotif, // obsidian-glow.ts    — basalt sea stacks in still water
-  VoidEmber: voidEmberMotif, // void-ember.ts       — lava planet, volcanic towers and lava fall
+  VoidEmber: voidEmberMotif, // void-ember.ts       — volcanic valley with a crusted lava river
 };
 
 /** Scene used for a seed id that has no entry (keeps old callers rendering). */

@@ -60,6 +60,18 @@
  * faint skylight lift only (nearer forms catch more light; their folds and
  * flatter feet read as a soft lift toward the bottom of the portrait frame).
  *
+ * Weathering (`weather`, `talus`): the rock's height field also carries
+ * joints (grooves), a rough face, and tilted beds of unequal hardness that
+ * weather into ledges, stronger in some stretches than in others, plus a scree
+ * fan at each peak's foot. The slices shade a smoothed normal; `rockRelief`
+ * then gives every 2 px cell the lightness of its true, fine normal minus the
+ * smooth one's, dimmed by the fog in front, traced as a few faint isobands
+ * (marching squares, one path per level). `crestRelief` does the same with a
+ * small turf-and-scree bump, only where the near crests catch the rim light.
+ * `wisps` are two thin sheets of domain-warped fog standing in front of the
+ * peaks and of the island, in steps of about one 8-bit level, so they have no
+ * edge; whatever is nearer covers them.
+ *
  * Atmosphere: height fog integrated along each view ray from the eye — a
  * dense valley layer (scale height 1.2, its level swinging by about ±1 unit
  * with low-frequency noise, more and with a softer top far off, so its top
@@ -71,8 +83,9 @@
  * toward a dark air colour adds the last step of depth.
  *
  * Rendering: depth slices (adapted below from scene3d with a gap-free
- * selection, error-bounded gradient stops and gradient reuse) in three passes
- * whose candidate density suits their depth, so the steep peak flanks never
+ * selection, error-bounded gradient stops and gradient reuse) in four passes
+ * whose candidate density suits their depth, with finer samples along the
+ * rocks' outlines and each slice filled only as far down as it shows, so the steep peak flanks never
  * comb. The visible band per slice is ≤ 5 px far and ≤ 4 px nearer than
  * z = 30 (9 px left stair-steps in the near rim). Normals in the two nearer
  * passes span ±0.0125 z (≈ 2.5 profile samples), fine enough to resolve the
@@ -201,25 +214,50 @@ function rgbOf(c: string): V3 {
  */
 interface GfSliceOptions extends SliceOptions {
   eps?: (z: number) => number;
+  /** Screen x range sampled every `denseStep` px (rock silhouettes). */
+  dense?: [number, number];
+  denseStep?: number;
 }
 
-function depthSlices(o: GfSliceOptions): { defs: string; elements: string } {
+/** The slicer's own profiles, reused to find what each pixel looks at. */
+interface DepthMap {
+  zs: number[];
+  sx: number[];
+  ys: Float32Array[];
+}
+
+function depthSlices(o: GfSliceOptions): { defs: string; elements: string; depth: DepthMap } {
   const { cam } = o;
   const L = norm3(o.light);
   const tol = o.tolerance ?? 1 / 255;
-  const S = o.samples;
+  // Screen x of every sample: even spacing, plus finer steps where rock needs
+  // an irregular outline.
+  const half = cam.W * 0.54;
+  const sxs = Array.from(
+    { length: o.samples + 1 },
+    (_, k) => cam.W / 2 - half + (2 * half * k) / o.samples
+  );
+  if (o.dense) {
+    const [a, b] = o.dense;
+    const st = o.denseStep ?? 4;
+    const inside: number[] = [];
+    for (let x = Math.max(a, sxs[0]); x < Math.min(b, cam.W + st); x += st) inside.push(x);
+    const outside = sxs.filter(x => x < a - st / 2 || x > b);
+    sxs.length = 0;
+    sxs.push(...[...outside, ...inside].sort((p, q) => p - q));
+  }
+  const S = sxs.length - 1;
   const epsAt = o.eps ?? (() => 0.02);
   const C = o.candidates;
   const zs: number[] = [];
   const prof: Array<{ xs: number[]; hs: number[]; pts: Array<{ x: number; y: number }> }> = [];
   for (let i = 0; i <= C; i++) {
     const z = 1 / (1 / o.zFar + (1 / o.zNear - 1 / o.zFar) * (i / C));
-    const half = ((cam.W * 0.54) / cam.focal) * z;
     const xs: number[] = [];
     const hs: number[] = [];
     const pts: Array<{ x: number; y: number }> = [];
     for (let k = 0; k <= S; k++) {
-      const x = -half + (2 * half * k) / S; // fixed screen x for every slice
+      const x = ((sxs[k] - cam.W / 2) / cam.focal) * z; // fixed screen x for every slice
       const h = o.height(x, z);
       xs.push(x);
       hs.push(h);
@@ -259,6 +297,14 @@ function depthSlices(o: GfSliceOptions): { defs: string; elements: string } {
     cur = next;
   }
 
+  // What the nearer KEPT slices cover, per column: a slice is filled down to
+  // the lowest point it still shows, not to the frame's bottom (most of the
+  // render time was overdraw).
+  const cover: number[][] = new Array(kept.length);
+  cover[kept.length - 1] = new Array(S + 1).fill(cam.H);
+  for (let i = kept.length - 2; i >= 0; i--)
+    cover[i] = cover[i + 1].map((e, k) => Math.min(e, prof[kept[i + 1]].pts[k].y));
+
   const defs: string[] = [];
   const els: string[] = [];
   // The last fill emitted, kept with its stops so the next slice can reuse it.
@@ -280,20 +326,20 @@ function depthSlices(o: GfSliceOptions): { defs: string; elements: string } {
       const lam = Math.max(0, nrm[0] * L[0] + nrm[1] * L[1] + nrm[2] * L[2]);
       return mix(o.surface(lam, x, z, hs[k], nrm), o.atm.haze, hz);
     };
-    // Outline: visible samples and their neighbours; inside hidden runs every
-    // 4th sample, pushed below what covers it so no chord rises into view.
-    const keep = pts.map(
-      (_, k) => visible[k] || visible[k - 1] || visible[k + 1] || k % 4 === 0 || k === S
-    );
-    const ks = pts.map((_, k) => k).filter(k => keep[k]);
-    const outline = ks.map((k, i) => {
-      if (visible[k] || visible[k - 1] || visible[k + 1]) return pts[k];
-      const from = ks[Math.max(0, i - 1)];
-      const to = ks[Math.min(ks.length - 1, i + 1)];
-      let low = pts[k].y;
-      for (let j = from; j <= to; j++) low = Math.max(low, Math.min(front[j], cam.H) + 1);
-      return { x: pts[k].x, y: low };
-    });
+    let floor = 0;
+    for (let k = 0; k <= S; k++)
+      if (pts[k].y < cover[idx][k] + 1) floor = Math.max(floor, cover[idx][k]);
+    floor = Math.min(cam.H, Math.ceil(floor) + 6);
+    // Outline: visible samples and their neighbours. A hidden run drops
+    // straight to the slice's floor, so no chord can rise into view and the
+    // run costs two points.
+    const seen = (k: number) => visible[k] || visible[k - 1] || visible[k + 1];
+    const outline: Array<{ x: number; y: number }> = [];
+    for (let k = 0; k <= S; k++) {
+      if (seen(k)) outline.push({ x: pts[k].x, y: Math.min(pts[k].y, floor) });
+      else if (k === 0 || k === S || seen(k - 1) || seen(k + 1))
+        outline.push({ x: pts[k].x, y: floor });
+    }
     // Gradient stops: Douglas–Peucker on the colour curve of the visible
     // samples, in sRGB (how SVG interpolates). A stop is kept only where
     // straight interpolation would miss the true colour by more than `tol`
@@ -334,7 +380,7 @@ function depthSlices(o: GfSliceOptions): { defs: string; elements: string } {
       }
       if (ok) {
         els.push(
-          `<path d="${relPath(outline)}V${cam.H}H${Math.round(pts[0].x)}Z" fill="${last.fill}"/>`
+          `<path d="${relPath(outline)}V${floor}H${Math.round(pts[0].x)}Z" fill="${last.fill}"/>`
         );
         return;
       }
@@ -383,9 +429,183 @@ function depthSlices(o: GfSliceOptions): { defs: string; elements: string } {
       fill = `url(#${id})`;
     }
     last = { fill, stops };
-    els.push(`<path d="${relPath(outline)}V${cam.H}H${Math.round(x0)}Z" fill="${fill}"/>`);
+    els.push(`<path d="${relPath(outline)}V${floor}H${Math.round(x0)}Z" fill="${fill}"/>`);
   });
-  return { defs: defs.join("\n"), elements: `<g id="${o.id}">${els.join("")}</g>` };
+  return {
+    defs: defs.join("\n"),
+    elements: `<g id="${o.id}">${els.join("")}</g>`,
+    depth: { zs, sx: sxs, ys: prof.map(q => Float32Array.from(q.pts, t => t.y)) },
+  };
+}
+
+// ─── Isobands: fine relief as a few smooth-edged paths ───────────────────────
+/**
+ * Closed outlines of {value ≥ level} on a raster (marching squares), as one
+ * path. Fine shading that would cost a gradient stop per ripple per slice is
+ * computed per raster cell instead and traced at a few low-contrast levels:
+ * thousands of features, a handful of elements. Holes run the other way round,
+ * so the default non-zero fill rule leaves them open.
+ */
+function isoPath(
+  f: Float32Array,
+  w: number,
+  h: number,
+  level: number,
+  at: { x: number; y: number; step: number },
+  minPts: number
+): string {
+  const v = (i: number, j: number) =>
+    i <= 0 || j <= 0 || i >= w - 1 || j >= h - 1 ? -1e3 : f[j * w + i] - level;
+  // Edge ids: 2·cell for the edge to the right of a node, +1 for the one below.
+  const next = new Int32Array(2 * w * h).fill(-1);
+  const link = (a: number, b: number) => {
+    next[a] = b;
+  };
+  for (let j = 0; j < h - 1; j++)
+    for (let i = 0; i < w - 1; i++) {
+      const a = v(i, j);
+      const b = v(i + 1, j);
+      const c = v(i + 1, j + 1);
+      const d = v(i, j + 1);
+      const code = (a >= 0 ? 8 : 0) | (b >= 0 ? 4 : 0) | (c >= 0 ? 2 : 0) | (d >= 0 ? 1 : 0);
+      if (code === 0 || code === 15) continue;
+      const T = 2 * (j * w + i);
+      const L = T + 1;
+      const R = 2 * (j * w + i + 1) + 1;
+      const B = 2 * ((j + 1) * w + i);
+      // Inside stays on the right-hand side of every segment.
+      if (code === 1) link(B, L);
+      else if (code === 2) link(R, B);
+      else if (code === 3) link(R, L);
+      else if (code === 4) link(T, R);
+      else if (code === 5) {
+        link(T, L);
+        link(B, R);
+      } else if (code === 6) link(T, B);
+      else if (code === 7) link(T, L);
+      else if (code === 8) link(L, T);
+      else if (code === 9) link(B, T);
+      else if (code === 10) {
+        link(L, B);
+        link(R, T);
+      } else if (code === 11) link(R, T);
+      else if (code === 12) link(L, R);
+      else if (code === 13) link(B, R);
+      else link(L, B);
+    }
+  const point = (e: number) => {
+    const cell = e >> 1;
+    const i = cell % w;
+    const j = (cell - i) / w;
+    const a = v(i, j);
+    const b = e & 1 ? v(i, j + 1) : v(i + 1, j);
+    const t = a <= -999 || b <= -999 ? 0.5 : a / (a - b);
+    return {
+      x: at.x + at.step * (i + (e & 1 ? 0 : t)),
+      y: at.y + at.step * (j + (e & 1 ? t : 0)),
+    };
+  };
+  const out: string[] = [];
+  for (let e0 = 0; e0 < next.length; e0++) {
+    if (next[e0] < 0) continue;
+    const pts: Array<{ x: number; y: number }> = [];
+    let e = e0;
+    while (next[e] >= 0) {
+      pts.push(point(e));
+      const nx = next[e];
+      next[e] = -1;
+      e = nx;
+    }
+    if (pts.length < minPts) continue;
+    const slim = simplify(pts, 0.55);
+    if (slim.length > 2) out.push(`${relPath(slim)}z`);
+  }
+  return out.join("");
+}
+
+/** Douglas–Peucker with an explicit stack; keeps the first and last point. */
+function simplify(pts: Array<{ x: number; y: number }>, tol: number) {
+  const keep = new Uint8Array(pts.length);
+  const mid = pts.length >> 1;
+  keep[0] = keep[mid] = keep[pts.length - 1] = 1;
+  const todo: Array<[number, number]> = [
+    [0, mid],
+    [mid, pts.length - 1],
+  ];
+  while (todo.length) {
+    const [a, b] = todo.pop() as [number, number];
+    const ux = pts[b].x - pts[a].x;
+    const uy = pts[b].y - pts[a].y;
+    const l = Math.hypot(ux, uy);
+    let worst = tol;
+    let wi = -1;
+    for (let i = a + 1; i < b; i++) {
+      const px = pts[i].x - pts[a].x;
+      const py = pts[i].y - pts[a].y;
+      const e = l < 1e-6 ? Math.hypot(px, py) : Math.abs(ux * py - uy * px) / l;
+      if (e > worst) {
+        worst = e;
+        wi = i;
+      }
+    }
+    if (wi >= 0) {
+      keep[wi] = 1;
+      todo.push([a, wi], [wi, b]);
+    }
+  }
+  return pts.filter((_, i) => keep[i] === 1);
+}
+
+/** One raster window (screen px) of a pass: the depth z each cell shows, 0 = none. */
+interface Raster {
+  x0: number;
+  y0: number;
+  step: number;
+  cols: number;
+  rows: number;
+  z: Float32Array;
+}
+function rasterDepth(
+  d: DepthMap,
+  box: [number, number, number, number],
+  step: number,
+  H: number
+): Raster {
+  const [x0, y0, x1, y1] = box;
+  const cols = Math.ceil((x1 - x0) / step) + 1;
+  const rows = Math.ceil((y1 - y0) / step) + 1;
+  const S = d.sx.length - 1;
+  const C = d.zs.length - 1;
+  const col = new Float32Array((S + 1) * rows);
+  for (let k = 0; k <= S; k++) {
+    if (d.sx[k] < x0 - 60 || d.sx[k] > x1 + 60) continue;
+    let e = H;
+    for (let i = C - 1; i >= 0; i--) {
+      const y = d.ys[i][k];
+      if (y >= e) continue;
+      const yN = d.ys[i + 1][k];
+      const hi = Math.min(rows - 1, Math.floor((e - y0) / step));
+      for (let r = Math.max(0, Math.ceil((y - y0) / step)); r <= hi; r++) {
+        const t = Math.max(0, Math.min(1, (yN - (y0 + r * step)) / (yN - y || 1)));
+        col[r * (S + 1) + k] = d.zs[i + 1] + (d.zs[i] - d.zs[i + 1]) * t;
+      }
+      e = y;
+    }
+  }
+  const z = new Float32Array(cols * rows);
+  let k = 0;
+  for (let i = 0; i < cols; i++) {
+    const sx = x0 + i * step;
+    while (k < S - 1 && d.sx[k + 1] < sx) k++;
+    const f = Math.min(1, Math.max(0, (sx - d.sx[k]) / (d.sx[k + 1] - d.sx[k])));
+    for (let j = 0; j < rows; j++) {
+      const a = col[j * (S + 1) + k];
+      const b = col[j * (S + 1) + k + 1];
+      // A jump in depth is a silhouette: never interpolated across.
+      if (a > 0 && b > 0 && Math.abs(a - b) < 0.05 * a) z[j * cols + i] = a + (b - a) * f;
+    }
+  }
+  return { x0, y0, step, cols, rows, z };
 }
 
 export function graphiteFluxMotif(p: BrickParams): ComposedWallpaper {
@@ -585,6 +805,54 @@ export function graphiteFluxMotif(p: BrickParams): ComposedWallpaper {
   // edge, so the smooth-max saddle adds no step where the form ends.
   let blendK = 0;
   const join = (h: number, f: number) => (blendK > 1e-3 ? smax(h, f, blendK) : Math.max(h, f));
+  const jointN = valueNoise2D(key("joints"));
+  const roughN = fbm2(key("rough"), 3);
+  const bedN = valueNoise2D(key("beds"));
+  /**
+   * Weathering of a rock face, part of the height field (`u` = scale of the
+   * outcrop, 1 for the peaks): joints cut grooves down the faces, the face
+   * itself is rough, and tilted beds of unequal hardness weather into ledges
+   * (each bed rises gently, then steeply), so outlines step and notch and the
+   * normals carry strata. `m` fades it out toward the foot.
+   */
+  const weather = (h: number, x: number, z: number, u: number, m0: number, top: number) => {
+    if (m0 <= 0) return h;
+    // Gentler near the summit, where grooves would leave needles standing.
+    const m = m0 * (1 - 0.5 * top);
+    const crack = (s: number, o: number) =>
+      smoothstep(0.8, 1, 1 - Math.abs(jointN(x / (s * u) + o, z / (s * u) - o)));
+    let y =
+      h +
+      u *
+        m *
+        (1.5 * roughN(x / (2.6 * u), z / (2.6 * u)) +
+          0.7 * roughN(x / (0.95 * u) + 7, z / (0.95 * u)) -
+          1.3 * crack(2.3, 0) -
+          0.6 * crack(1.1, 17));
+    const t = u * 2.1;
+    const dip = 0.2 * x + 0.12 * z + 0.9 * u * bedN(x / (6 * u), z / (6 * u));
+    const b = (y + dip) / t + 0.45 * bedN((y + dip) / (3.1 * u), 40.5);
+    const f = b - Math.floor(b);
+    // Beds differ in hardness, and whole stretches of a face are massive.
+    const hard =
+      (0.3 + 0.7 * smoothstep(-0.6, 0.6, bedN(Math.floor(b) * 1.37 + 0.5, 9.5))) *
+      smoothstep(-0.75, 0.05, bedN(x / (4.2 * u) + 23, (z + y) / (4.2 * u)));
+    y += t * m * 0.8 * hard * (smoothstep(0.35, 0.95, f) - f);
+    return y;
+  };
+  /** Scree fan around a foot: straight ~38° slope, lobed, rough. */
+  const talus = (
+    r0: number,
+    ca: number,
+    sa: number,
+    x: number,
+    z: number,
+    H0: number,
+    u: number
+  ) => {
+    const fan = 1 + 0.35 * shoulder(2.6 * ca + x * 0.02 + 11, 2.6 * sa + 5);
+    return (H0 * fan * (1.13 - r0)) / 0.42 + 0.25 * u * roughN(x / (0.8 * u), z / (0.8 * u));
+  };
   const peakHeight = (pk: Peak, x: number, z: number) => {
     const dz = z - pk.z;
     // The summit leans off the axis: the offset fades toward the foot.
@@ -596,9 +864,11 @@ export function graphiteFluxMotif(p: BrickParams): ComposedWallpaper {
     if (r0 > 1.15) return -1;
     // Low-frequency shoulders on the flanks; the mass itself stays convex.
     const rr = r0 * (1 + 0.09 * shoulder(dx * 0.3 + pk.x, dz * 0.3));
-    if (rr >= 1) return -1;
     const ca = ux / (r0 || 1);
     const sa = uz / (r0 || 1);
+    blendK = 0;
+    const scree = r0 > 0.6 ? talus(r0, ca, sa, x, z, 0.17 * pk.h, 1) : -1;
+    if (rr >= 1) return scree;
     const flank = smoothstep(0.12, 0.42, rr) * (1 - smoothstep(0.8, 1, rr));
     const spur = ridgedAt(spurs, 1.15 * ca + 0.8 * rr + pk.x * 1.7, 1.15 * sa + pk.z * 0.37) - 0.5;
     const fine = ridgedAt(spurs2, 2.6 * ca + 1.1 * rr + pk.x, 2.6 * sa + pk.z * 0.21) - 0.5;
@@ -610,7 +880,8 @@ export function graphiteFluxMotif(p: BrickParams): ComposedWallpaper {
       smoothstep(0.35, 0.65, rr) * (1 - smoothstep(0.85, 1, rr)) * 0.09 * fine +
       crown * 0.16 * knobs;
     blendK = 1.5 * smoothstep(1, 0.85, rr);
-    return pk.h * ((1 - rr ** 1.6) ** 0.9 + relief);
+    const rock = pk.h * ((1 - rr ** 1.6) ** 0.9 + relief);
+    return Math.max(scree, weather(rock, x, z, 1, 1 - smoothstep(0.8, 0.98, rr), crown));
   };
   /**
    * The lone island (personal touch): an outcrop on the drowned z ≈ 40 range,
@@ -642,7 +913,9 @@ export function graphiteFluxMotif(p: BrickParams): ComposedWallpaper {
     const crown = 1 - smoothstep(0.3, 0.7, rr);
     const knobs = ridgedAt(summitN, dx * 0.6 + 50, dz * 0.6 + 11) - 0.55;
     blendK = 0.9 * smoothstep(1, 0.85, rr);
-    return OC.h * ((1 - rr ** 1.35) ** 1.15 + knob + flank * 0.3 * spur + crown * 0.14 * knobs);
+    const rock =
+      OC.h * ((1 - rr ** 1.35) ** 1.15 + knob + flank * 0.3 * spur + crown * 0.14 * knobs);
+    return weather(rock, x, z, 0.43, 0.9 * (1 - smoothstep(0.75, 0.97, rr)), crown);
   };
   /** 0–1: how much (x, z) belongs to rock (the peaks and the island). */
   const rockAt = (x: number, z: number) => {
@@ -714,6 +987,8 @@ export function graphiteFluxMotif(p: BrickParams): ComposedWallpaper {
       const side = smoothstep(-0.1, 0.8, hx);
       const flank = mix(inkLit, rimLit, 0.7 * side);
       col = mix(col, flank, rock * (0.05 + 0.95 * side) * (0.6 + 0.4 * up));
+      // Ledges and scree look up at the night sky wherever they face.
+      col = mix(col, inkLit, rock * 0.6 * smoothstep(0.3, 0.9, nrm[1]));
     }
     if (near > 0) {
       const sky = smoothstep(0.45, 0.97, nrm[1]);
@@ -770,7 +1045,229 @@ export function graphiteFluxMotif(p: BrickParams): ComposedWallpaper {
     return mix(col, fogCol, fog);
   };
 
-  // ── Terrain in three depth passes, far → near. ─────────────────────────────
+  // ── Fine relief: the same light on the finest normals, as isobands ─────────
+  // The slices shade a smoothed normal (a few px wide bands cannot carry
+  // more). Here every 2 px cell of a window gets the lightness that `surface`
+  // would give the fine normal minus what it gave the smooth one; the
+  // difference, dimmed by the fog in front, is traced at a few faint levels.
+  // OKLab mixing is linear in lightness, so plain numbers follow `surface`.
+  const Lk = { ink: lightness(inkShadow), lit: lightness(inkLit), rim: lightness(rimLit) };
+  const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+  const rockL = (gx: number, gz: number) => {
+    const l = 1 / Math.hypot(gx, 1, gz);
+    const lam = Math.max(0, (-gx * L[0] + L[1] - gz * L[2]) * l);
+    let v = lerp(Lk.ink, Lk.lit, 0.5 * smoothstep(0.05, 0.6, lam));
+    const side = smoothstep(-0.1, 0.8, -gx / (Math.hypot(gx, gz) || 1));
+    v = lerp(
+      v,
+      lerp(Lk.lit, Lk.rim, 0.7 * side),
+      (0.05 + 0.95 * side) * (0.6 + 0.4 * smoothstep(0.05, 0.85, l))
+    );
+    v = lerp(v, Lk.lit, 0.6 * smoothstep(0.3, 0.9, l));
+    return lerp(v, Lk.rim, 0.6 * smoothstep(0.3, 0.62, lam));
+  };
+  const viewHeight = (x: number, z: number) => {
+    const [wx, wz] = toWorld(x, z);
+    return height(wx, wz);
+  };
+  /** How much of the surface still shows through fog and air. */
+  const clear = (x: number, z: number, h: number) => {
+    const [wx, wz] = toWorld(x, z);
+    const dist = Math.hypot(x, h - cam.eye, z);
+    const far = smoothstep(60, 170, dist);
+    const t0 = rayDepth(
+      dist,
+      h - (1.7 + 2.2 * far) * fogLevel(wx * 0.03, wz * 0.03),
+      0.5,
+      1.2 * (1 + 0.7 * far)
+    );
+    return Math.exp(-t0 - rayDepth(dist, h, 0.02, 6)) * Math.exp(-z / atm.visibility);
+  };
+  const px = Math.max(0.5, Math.min(1, W / 3840));
+  const darkInk = shade(inkShadow, 0.35);
+  /** Traces a signed lightness field: lighter bands in mist, darker in ink. */
+  const reliefBands = (r: Raster, f: Float32Array, stepL: number, minPts: number) => {
+    const neg = f.map(v => -v);
+    const at = { x: r.x0, y: r.y0, step: r.step };
+    const upA = n(stepL / (lightness(mist) - bgL), 4);
+    const downA = n(stepL / 0.13, 3);
+    let out = "";
+    for (let i = 0; i < 9; i++) {
+      const up = isoPath(f, r.cols, r.rows, (i + 0.6) * stepL, at, minPts);
+      if (up) out += `<path d="${up}" fill="${mist}" fill-opacity="${upA}"/>`;
+      const down = isoPath(neg, r.cols, r.rows, (i + 0.6) * stepL, at, minPts);
+      if (down) out += `<path d="${down}" fill="${darkInk}" fill-opacity="${downA}"/>`;
+    }
+    return out;
+  };
+  /** Screen window [x0, y0, x1, y1] of a rock mass. */
+  const windowOf = (
+    wx: number,
+    wz: number,
+    left: number,
+    right: number,
+    top: number
+  ): [number, number, number, number] => {
+    const x = wx * cyaw - wz * syaw;
+    const z = wx * syaw + wz * cyaw;
+    return [
+      Math.max(0, W / 2 + (cam.focal * (x - left)) / z),
+      Math.max(0, horizonY - (cam.focal * (top - cam.eye)) / z),
+      Math.min(W, W / 2 + (cam.focal * (x + right)) / z),
+      Math.min(H, horizonY + (cam.focal * (cam.eye - 0.2)) / (z * 0.86)),
+    ];
+  };
+  const rockRelief = (d: DepthMap, box: [number, number, number, number]) => {
+    if (box[2] - box[0] < 20) return "";
+    const r = rasterDepth(d, box, 2 * px, H);
+    const f = new Float32Array(r.cols * r.rows);
+    for (let j = 0; j < r.rows; j++)
+      for (let i = 0; i < r.cols; i++) {
+        const z = r.z[j * r.cols + i];
+        if (!z) continue;
+        const x = ((r.x0 + i * r.step - W / 2) / cam.focal) * z;
+        const [wx, wz] = toWorld(x, z);
+        const rock = rockAt(wx, wz);
+        if (rock < 0.05) continue;
+        const c0 = clear(x, z, viewHeight(x, z));
+        if (c0 < 0.04) continue;
+        const grad = (e: number) =>
+          rockL(
+            (viewHeight(x + e, z) - viewHeight(x - e, z)) / (2 * e),
+            (viewHeight(x, z + e) - viewHeight(x, z - e)) / (2 * e)
+          );
+        f[j * r.cols + i] =
+          rock * c0 * smoothstep(0.1, 0.42, c0) * (grad(0.0021 * z) - grad(0.0125 * z));
+      }
+    return reliefBands(r, f, 0.013, 8);
+  };
+
+  // Lit crests of the two near ranges: short turf and scree, a fine bump on
+  // the normal. It only shows where the rim light passes its threshold, so
+  // the dark fronts stay calm.
+  const turfA = valueNoise2D(key("turf"));
+  const turfB = valueNoise2D(key("turf2"));
+  const crestRelief = (d: DepthMap) => {
+    const r = rasterDepth(d, [0, Math.round(H * (portrait ? 0.55 : 0.62)), W, H], 2 * px, H);
+    const f = new Float32Array(r.cols * r.rows);
+    // Smooth gradient on every 5th column and 2nd row, interpolated along x.
+    const G = 5;
+    const gw = Math.floor((r.cols - 1) / G) + 2;
+    for (let j = 0; j < r.rows; j++) {
+      const row = new Float32Array(gw * 3);
+      for (let g = 0; g < gw; g++) {
+        const i = Math.min(r.cols - 1, g * G);
+        const z = r.z[j * r.cols + i];
+        if (!z || z > 30) continue;
+        const x = ((r.x0 + i * r.step - W / 2) / cam.focal) * z;
+        const e = 0.0125 * z;
+        const gx = (viewHeight(x + e, z) - viewHeight(x - e, z)) / (2 * e);
+        const gz = (viewHeight(x, z + e) - viewHeight(x, z - e)) / (2 * e);
+        row[g * 3] = gx;
+        row[g * 3 + 1] = gz;
+        row[g * 3 + 2] = 1;
+      }
+      for (let i = 0; i < r.cols; i++) {
+        const z = r.z[j * r.cols + i];
+        const g = Math.floor(i / G);
+        if (!z || !row[g * 3 + 2] || !row[g * 3 + 5]) continue;
+        const t = i / G - g;
+        const gx = lerp(row[g * 3], row[g * 3 + 3], t);
+        const gz = lerp(row[g * 3 + 1], row[g * 3 + 4], t);
+        const lam = (g1: number, g2: number) =>
+          (-g1 * L[0] + L[1] - g2 * L[2]) / Math.hypot(g1, 1, g2);
+        const l0 = lam(gx, gz);
+        if (l0 < 0.16) continue;
+        const x = ((r.x0 + i * r.step - W / 2) / cam.focal) * z;
+        const [wx, wz] = toWorld(x, z);
+        const vd = norm3([
+          (r.x0 + i * r.step - W / 2) / cam.focal,
+          (horizonY - r.y0 - j * r.step) / cam.focal,
+          1,
+        ]);
+        const h = cam.eye + (vd[1] / vd[2]) * z;
+        // Along the slope, not along z: on the steep front z hardly changes
+        // from row to row, and a bump in (x, z) would run down it as drips.
+        const s = wz + 1.3 * h;
+        const u = 0.0055 * Math.max(z, 7);
+        const bx = turfA(wx / u, s / u) + 0.6 * turfB((wx * 0.43) / u, (s * 0.43) / u);
+        const bz = turfA(wx / u + 31, s / u + 7) + 0.6 * turfB((wx * 0.43) / u + 9, (s * 0.43) / u);
+        const cosV = vd[0] * L[0] + vd[1] * L[1] + vd[2] * L[2];
+        const fwd = Math.min(1, 1.35 * ((1 + cosV) / 2) ** 8);
+        const lit = (l: number) => smoothstep(0.2, 0.62, l);
+        f[j * r.cols + i] =
+          0.1 *
+          smoothstep(-0.35, 0.4, rimPieces(wx * 0.5 + 60, wz * 0.5)) *
+          (0.25 + 0.75 * fwd) *
+          clear(x, z, h) *
+          (lit(lam(gx + 0.26 * bx, gz + 0.26 * bz)) - lit(l0));
+      }
+    }
+    return reliefBands(r, f, 0.01, 5);
+  };
+
+  // Wisps: a thin sheet of fog standing at one depth in front of a rock foot,
+  // so whatever is nearer covers it. Its density is a domain-warped noise
+  // stretched along the ground, densest where the air stalls around the rock,
+  // traced in steps of about one 8-bit level: no edge is ever visible.
+  const wispN = fbm2(key("wisp"), 4);
+  const wispW = valueNoise2D(key("wispwarp"));
+  const wisps = (
+    z: number,
+    size: number,
+    level: number,
+    foot: Array<[number, number, number]>,
+    strength: number
+  ) => {
+    const step = 5 * px;
+    const yAt = (h: number) => horizonY + (cam.focal * (cam.eye - h)) / z;
+    const y0 = Math.floor(yAt(level + 4.2 * size));
+    const y1 = Math.min(H, Math.ceil(yAt(level - 4 * size)));
+    const r: Raster = {
+      x0: -step,
+      y0,
+      step,
+      cols: Math.ceil(W / step) + 3,
+      rows: Math.ceil((y1 - y0) / step) + 1,
+      z: new Float32Array(0),
+    };
+    const f = new Float32Array(r.cols * r.rows);
+    for (let j = 0; j < r.rows; j++) {
+      const h = cam.eye - ((y0 + j * step - horizonY) * z) / cam.focal;
+      for (let i = 0; i < r.cols; i++) {
+        const x = ((r.x0 + i * step - W / 2) / cam.focal) * z;
+        const [wx] = toWorld(x, z);
+        let near = 0.22;
+        for (const [fx, w, a] of foot) near += a * Math.exp(-(((wx - fx) / w) ** 2));
+        const a = wx / (7 * size);
+        const b = h / (1.35 * size);
+        const qx = 0.9 * wispW(a * 0.8, b * 0.7 + 3) + 0.35 * wispW(a * 2.1 + 9, b * 1.5);
+        const qy = 1.3 * wispW(a * 0.9 + 20, b * 0.6);
+        const v = wispN(a * 1.3 + qx, b + qy);
+        // Ragged top: the sheet's own level rises and falls along x.
+        const dh = (h - level - 1.1 * size * wispW(a * 0.7 + 50, 2.5)) / size;
+        // Thins out above the ground, which would otherwise cut it off flat.
+        const body =
+          Math.exp(-((dh / (dh > 0 ? 1.5 : 1.9)) ** 2)) * smoothstep(0.3, 0.45 + 1.2 * size, h);
+        const dir = norm3([x, h - cam.eye, z]);
+        const cosA = dir[0] * L[0] + dir[1] * L[1] + dir[2] * L[2];
+        const glow = 0.35 + 0.65 * Math.min(1, 1.2 * ((1 + cosA) / 2) ** 14);
+        f[j * r.cols + i] = strength * near * glow * body * smoothstep(-0.12, 0.62, v);
+      }
+    }
+    const at = { x: r.x0, y: r.y0, step };
+    const dL = 0.0055;
+    const alpha = n(dL / (lightness(mist) - bgL - 0.1), 4);
+    let out = "";
+    for (let i = 0; i < 16; i++) {
+      const d = isoPath(f, r.cols, r.rows, (i + 0.5) * dL, at, 6);
+      if (!d) break;
+      out += `<path d="${d}" fill="${mist}" fill-opacity="${alpha}"/>`;
+    }
+    return out;
+  };
+
+  // ── Terrain in depth passes, far → near. ─────────────────────────────
   // Candidate slices are spaced in 1/z, so their spacing grows with z²; each
   // pass gets its own density, keeping the visible band between slices within
   // a few px even on the peaks' flanks and the far ranges' fronts.
@@ -780,18 +1277,15 @@ export function graphiteFluxMotif(p: BrickParams): ComposedWallpaper {
     zNear: number,
     zFar: number,
     candidates: number,
-    maxBand: number | ((z: number) => number),
+    maxBand: number,
     tolerance: number,
-    eps?: (z: number) => number
-  ) =>
-    depthSlices({
+    more: { eps?: (z: number) => number; dense?: [number, number] } = {}
+  ) => {
+    const t = depthSlices({
       id,
       cam,
       atm,
-      height: (x, z) => {
-        const [wx, wz] = toWorld(x, z);
-        return height(wx, wz);
-      },
+      height: viewHeight,
       light: L,
       zNear,
       zFar,
@@ -802,34 +1296,52 @@ export function graphiteFluxMotif(p: BrickParams): ComposedWallpaper {
       // greys a coarse value lets neighbouring slices err with opposite
       // signs, which reads as stacked contour arcs.
       tolerance,
-      eps,
+      denseStep: 4.2 * px,
       surface,
+      ...more,
     });
-  for (const t of [
-    // Tolerances (sRGB, see depthSlices) are a touch looser in the fogged far
-    // passes, where the colour curves are smooth, to stay within the element
-    // budget in every mode; the near dark pass keeps a tight fit.
-    pass("gf-a", 112, 300, 1500, 5, 2 / 255),
-    // Rock passes: normals over ±0.0125 z (≈ 2.5 profile samples on every
-    // platform), fine enough to resolve the spurs, never one sample wide.
-    pass("gf-b", 62, 112, 2500, 5, 1.8 / 255, () => 0.0125),
-    // ≤ 4 px nearer than z = 30 (9 px left visible stair-steps inside the
-    // near rim), 5 px beyond. Known residual (round 2): the 3000 candidates
-    // are spaced in 1/z, so beyond z ≈ 30 they are too sparse for the
-    // island's steep front (each candidate step is ≈ 7 px there, above the
-    // bound) and its lower body shows stacked contour arcs at 3×; a separate
-    // 30–62 pass removes them but costs ≈ 4.5k elements (see the run notes).
-    pass(
-      "gf-c",
-      3.5,
-      62,
-      3000,
-      z => (z < 30 ? 4 : 5),
-      1.3 / 255,
-      () => 0.0125
-    ),
-  ])
-    layers.push(t);
+    layers.push({ defs: t.defs, elements: t.elements });
+    return t.depth;
+  };
+  const group = (id: string, elements: string) =>
+    layers.push({ defs: "", elements: `<g id="${id}">${elements}</g>` });
+  const rockEps = () => 0.0125;
+  // Tolerances (sRGB, see depthSlices) are a touch looser in the fogged far
+  // passes, where the colour curves are smooth, to stay within the element
+  // budget in every mode; the near dark pass keeps a tight fit.
+  pass("gf-a", 112, 300, 1500, 5, 2 / 255);
+  // Rock passes: the slices shade normals over ±0.0125 z; the finer ones are
+  // added by `rockRelief`. Samples are dense where the rocks stand.
+  const peakBox = windowOf(10.5, 92, 23, 31, 27);
+  const far = pass("gf-b", 62, 112, 2500, 5, 2.6 / 255, {
+    eps: rockEps,
+    dense: [peakBox[0], peakBox[2]],
+  });
+  group("gf-rock", rockRelief(far, peakBox));
+  group(
+    "gf-wisp-a",
+    wisps(
+      79,
+      1.25,
+      3.1,
+      [
+        [-4, 9, 0.5],
+        [8, 9, 0.8],
+        [23, 8, 0.8],
+      ],
+      0.105
+    )
+  );
+  const isleBox = windowOf(OC.x, OC.z, 5.5, 9, 7.2);
+  const mid = pass("gf-c", 34, 62, 1100, 5, 2.4 / 255, {
+    eps: rockEps,
+    dense: [isleBox[0], isleBox[2]],
+  });
+  group("gf-isle", rockRelief(mid, isleBox));
+  group("gf-wisp-b", wisps(34.5, 0.6, 1.75, [[10.5, 5, 1]], 0.1));
+  // ≤ 4 px near (9 px left visible stair-steps inside the near rim).
+  const near = pass("gf-d", 3.5, 34, 2700, 4, 1.3 / 255, { eps: rockEps });
+  group("gf-crest", crestRelief(near));
 
   layers.push(grainBrick("gf-grain", W, H, mist, 0.04));
   return mergeBricks(layers);
