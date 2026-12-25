@@ -19,8 +19,10 @@ import { type DerivedIntentPalette, deriveIntentPaletteWithHarmony } from "./int
 import {
   DEFAULT_SEMANTIC_COLORS,
   type DerivedAnsiPalette,
+  type DerivedChartPalette,
   type DerivedSemanticPalette,
   deriveAnsiPalette,
+  deriveChartPalette,
   deriveSemanticPalette,
   type SemanticColors,
 } from "./semantic-colors.js";
@@ -168,6 +170,8 @@ export type DerivedPalette = {
   // Terminal ANSI, on FIXED hues. Never derived from the decorative wheel:
   // a program writing red means red regardless of the theme's accent.
   ansi: DerivedAnsiPalette;
+  /** `charts.*`: read by name in VS Code, so fixed hues rather than the wheel. */
+  charts: DerivedChartPalette;
 
   // SEMANTIC colors (FIXED hues - never shift with accent!)
   semantic: DerivedSemanticPalette;
@@ -571,6 +575,7 @@ export function derivePalette(seed: Seed, mode: ThemeMode): DerivedPalette {
 
   const selectionAlpha = 0.28;
   const selectionBase = oklch(accent.l, Math.min(accent.c, 0.16), accent.h);
+  const ansi = deriveAnsiPalette(bg0);
   const selection = withAlpha(toHex(selectionBase), selectionAlpha);
 
   return {
@@ -617,7 +622,8 @@ export function derivePalette(seed: Seed, mode: ThemeMode): DerivedPalette {
     accentMuted: toHex(accentMutedFinal),
     accentSubtle: toHex(accentSubtle),
     hueRed: toHex(wheelFinal.hueRed),
-    ansi: deriveAnsiPalette(bg0),
+    ansi,
+    charts: deriveChartPalette(bg0, ansi),
     hueOrange: toHex(wheelFinal.hueOrange),
     hueYellow: toHex(wheelFinal.hueYellow),
     hueGreen: toHex(wheelFinal.hueGreen),
