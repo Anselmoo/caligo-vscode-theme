@@ -77,7 +77,16 @@ export function buildInheritedColors(
     "agentFeedbackInputWidget.border": of("editorWidget.border"),
     "agentsMobileDiff.addedForeground": of("gitDecoration.addedResourceForeground"),
     "agentsMobileDiff.deletedForeground": of("gitDecoration.deletedResourceForeground"),
-    "agentsMobileDiff.modifiedForeground": of("gitDecoration.modifiedResourceForeground"),
+    "agentsActivityBar.background": transparent,
+    "agentsActivityBar.border": transparent,
+    "agentSessionNeedsInput.foreground": of("list.warningForeground"),
+    // Failing checks are orange upstream, between the error red and the warning yellow.
+    "agentsCIBanner.border": p.charts.orange,
+    "agentsCIBanner.iconForeground": p.charts.orange,
+    "agentsCIBanner.buttonBackground": p.charts.orange,
+    "agentsCIBanner.buttonForeground": p.bg0,
+    "agentsCIBanner.buttonHoverBackground": withAlpha(p.charts.orange, 0.85),
+    "agentsWindowGraphic.orange": p.charts.orange,
     "editorOverviewRuler.agentFeedbackForeground": of("editorOverviewRuler.infoForeground"),
 
     // ── Chat ────────────────────────────────────────────────────────────────
@@ -95,11 +104,13 @@ export function buildInheritedColors(
     "chat.sessionStateIndicator.unvisitedBorder": s.success,
     "chat.workingProgressStableIconForeground": p.accent,
     "chat.workingProgressInsidersIconForeground": p.accentSoft,
-    // Voice Mode: one base glow, with listening and speaking told apart by tint of the same hue.
+    // Voice Mode: one base glow; a listening microphone is a lighter tint of the same hue.
     "chat.voiceGlowBaseColor": of("focusBorder"),
     "chat.voiceListeningGlow": p.accentSoft,
-    "chat.voiceSpeakingGlow": p.accentMuted,
     "chat.dictationActiveMicGlow": p.accentSoft,
+    // Upstream runs mint to lavender; the ANSI cyan and magenta keep that direction in every theme.
+    "chat.fusionBadgeGradientStart": p.ansi.cyanBright,
+    "chat.fusionBadgeGradientEnd": p.ansi.magentaBright,
 
     // ── Modern UI shell ─────────────────────────────────────────────────────
     "modernUI.shellBackground": of("titleBar.activeBackground"),
@@ -113,6 +124,11 @@ export function buildInheritedColors(
     "modernActivityBarItem.hoverBackground": of("modernActivityBar.hoverBackground"),
     "modernActivityBarItem.hoverForeground": of("modernActivityBar.hoverForeground"),
     "modernPanel.border": surfaceBorder,
+    "modernSideBar.background": of("sideBar.background"),
+    "modernSideBar.foreground": of("sideBar.foreground"),
+    "modernSideBar.border": surfaceBorder,
+    "panelTitle.connectedTabsBorder": surfaceBorder,
+    "sideBarTitle.connectedTabsBorder": surfaceBorder,
     "modernSash.gripForeground": withAlpha(foreground, 0.4),
 
     // ── Classic workbench ───────────────────────────────────────────────────
@@ -120,5 +136,12 @@ export function buildInheritedColors(
     "tab.divider": of("tab.border"),
     "editorGroupHeader.connectedTabsBackground": of("editorGroupHeader.tabsBackground"),
     "editorWordWrapIndicator.foreground": of("editorWhitespace.foreground"),
+    "editorCommentsWidget.rangeBorder": of("editorCommentsWidget.unresolvedBorder"),
+    "confetti.color1": p.charts.red,
+    "confetti.color2": p.charts.orange,
+    "confetti.color3": p.charts.yellow,
+    "confetti.color4": p.charts.green,
+    "confetti.color5": p.charts.blue,
+    "confetti.color6": p.charts.purple,
   };
 }

@@ -272,7 +272,17 @@ const PAIR_GROUPS: ReadonlyArray<
   ],
   ["agentsMobileDiff.addedForeground", "text", ["agentsPanel.background", "editor.background"]],
   ["agentsMobileDiff.deletedForeground", "text", ["agentsPanel.background", "editor.background"]],
-  ["agentsMobileDiff.modifiedForeground", "text", ["agentsPanel.background", "editor.background"]],
+  ["agentSessionNeedsInput.foreground", "ui", ["sideBar.background", "titleBar.activeBackground"]],
+  ["agentsCIBanner.iconForeground", "ui", ["editorWidget.background"]],
+  [
+    "agentsCIBanner.buttonForeground",
+    "text",
+    [
+      "agentsCIBanner.buttonBackground",
+      "editorWidget.background>agentsCIBanner.buttonHoverBackground",
+    ],
+  ],
+  ["modernSideBar.foreground", "text", ["modernSideBar.background"]],
   [
     "chat.mcpCompatibilityWarningForeground",
     "text",

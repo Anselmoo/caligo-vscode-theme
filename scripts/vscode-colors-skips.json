@@ -11,13 +11,12 @@
     },
     {
       "id": "inlineChat.regionHighlight",
-      "reason": "Listed in vscode-known-variables.json and referenced by CSS, but no registerColor defines it in the 1.142.0 source, so there is no registered default to override."
+      "reason": "Listed in vscode-known-variables.json and referenced by CSS, but no registerColor defines it in the 1.151.1 source, so there is no registered default to override."
+    },
+    {
+      "id": "editorHoverWidget.linkForeground",
+      "reason": "Unset by default on purpose: VS Code then falls back to textLink.foreground and, on hover, textLink.activeForeground, both of which Caligo sets. One fixed value here would remove the hover change."
     }
   ],
-  "nonUpstream": [
-    {
-      "id": "aiCustomizationManagement.sashBorder",
-      "reason": "Not in vscode-known-variables.json and not registered in the 1.142.0 source (removed or renamed upstream). Emitted by an earlier generator; remove it in a follow-up once confirmed unused."
-    }
-  ]
+  "nonUpstream": []
 }

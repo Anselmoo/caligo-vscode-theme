@@ -505,6 +505,11 @@ function onPointerMove(event: PointerEvent) {
     white-space: nowrap;
   }
 
+  /* Wide enough for the longest one-word palette name. */
+  .grid__corner {
+    width: 72px;
+  }
+
   .grid__col {
     text-align: center;
   }
@@ -512,8 +517,6 @@ function onPointerMove(event: PointerEvent) {
   .grid__seed {
     padding-right: 4px;
     font-size: 0.72rem;
-    overflow-wrap: anywhere;
-    hyphens: auto;
   }
 
   .chip {

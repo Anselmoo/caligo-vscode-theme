@@ -49,6 +49,19 @@ export interface ThemeColors {
 }
 
 /**
+ * What the theme gives a terminal. Every value is an opaque #rrggbb: a shell or terminal has no
+ * alpha channel, so translucent theme colours are already composited over the background.
+ */
+export interface ThemeTerminalColors {
+  background: string;
+  foreground: string;
+  cursor: string;
+  selection: string;
+  /** ANSI colours 0 to 15: black, red, green, yellow, blue, magenta, cyan, white, then bright. */
+  ansi: string[];
+}
+
+/**
  * Core color with metadata
  */
 export interface ThemeCoreColor {
@@ -89,6 +102,7 @@ export interface ThemeIndexEntry {
   /** The theme's name as VS Code lists it, e.g. "Caligo (Aurora Noir — Monochromatic · 2 weights)". */
   vscodeLabel: string;
   colors: ThemeColors;
+  terminal: ThemeTerminalColors;
   core: ThemeCoreColor[];
   oklch: {
     accent: ThemeOKLCH;

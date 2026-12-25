@@ -56,9 +56,23 @@
  * error, different in every slice, was the main cause of the diagonal hatch
  * on the slip face (mean |ΔL| at slice boundaries 5.4 → 1.1 ×10⁻³, p95
  * 13.5 → 3.8, measured by spike/wallpapers/desert-night-slip-diag.ts); the
- * 6 px band on that fast-changing dark face was the second. There are no
- * ripples to alias (they were dropped in round 1). Both fixes are worth
- * promoting to scene3d.ts.
+ * 6 px band on that fast-changing dark face was the second. Each slice is
+ * filled only down to the lowest point it still shows (`cover`), not to the
+ * frame's bottom, which removes most of the overdraw.
+ *
+ * Fine relief (`sandRelief`): wind ripples and avalanche tongues are far finer
+ * than a slice band, so they are not in the slicer's height field. For every
+ * raster cell (2 px at 3840) the slicer's own profiles say which point of the
+ * world it shows; the ripple tilts the smooth normal there, and the DIFFERENCE
+ * in moonlight between the tilted and the smooth surface is traced as a few
+ * low-contrast isobands (marching squares, one path per level: about 20
+ * elements in all). Ripples therefore vanish by themselves in shadow and are
+ * strongest at grazing light. Their phase runs across the wind, bends with the
+ * height of the sand, wanders at two scales, and carries pairs of
+ * dislocations, which are the forks; perspective shrinks them, and they fade
+ * out before they get finer than ~11 px. A ripple field is also patchy, never
+ * one even stripe pattern. Tongues are shaded by skylight, since the slip
+ * face sees no moon.
  *
  * Atmosphere: cool indigo haze, visibility 60, capped at 0.6 so the far rows
  * stay darker silhouettes under a faint sky lift at the horizon.
@@ -193,13 +207,15 @@ function duneSlices(
     /** Per-sample factor on maxBand (x, z world): < 1 tightens the band where
      *  the colour changes fast with depth (the hero's slip face). */
     bandScale?: (x: number, z: number) => number;
+    /** Half-width of the central difference for the normal, as a fraction of z. */
+    eps?: (z: number) => number;
   }
-): { defs: string; elements: string } {
+): { defs: string; elements: string; depth: DepthMap } {
   const { cam } = o;
   const L = norm3(o.light);
   const tol = o.tolerance ?? 0.02;
   const S = o.samples;
-  const eps = 0.02;
+  const epsAt = o.eps ?? (() => 0.02);
   const C = o.candidates;
   const zs: number[] = [];
   const prof: Array<{ xs: number[]; hs: number[]; pts: Array<{ x: number; y: number }> }> = [];
@@ -248,6 +264,14 @@ function duneSlices(
     cur = next;
   }
 
+  // What the nearer KEPT slices really cover, per column: a slice is filled
+  // down to the lowest point it still shows, not to the frame's bottom, which
+  // saves most of the overdraw (and render time).
+  const cover: number[][] = new Array(kept.length);
+  cover[kept.length - 1] = new Array(S + 1).fill(cam.H);
+  for (let i = kept.length - 2; i >= 0; i--)
+    cover[i] = cover[i + 1].map((e, k) => Math.min(e, prof[kept[i + 1]].pts[k].y));
+
   const defs: string[] = [];
   const els: string[] = [];
   kept.forEach((ci, idx) => {
@@ -258,6 +282,7 @@ function duneSlices(
     const visible = pts.map((q, k) => q.y < front[k] + 1);
     if (!visible.some(Boolean)) return;
     const hz = hazeAt(o.atm, z);
+    const eps = epsAt(z);
     const colour = (k: number) => {
       const x = xs[k];
       const dx = (o.height(x + eps * z, z) - o.height(x - eps * z, z)) / (2 * eps * z);
@@ -266,6 +291,10 @@ function duneSlices(
       const lam = Math.max(0, nrm[0] * L[0] + nrm[1] * L[1] + nrm[2] * L[2]);
       return mix(o.surface(lam, x, z, hs[k], nrm), o.atm.haze, hz);
     };
+    let floor = 0;
+    for (let k = 0; k <= S; k++)
+      if (pts[k].y < cover[idx][k] + 1) floor = Math.max(floor, cover[idx][k]);
+    floor = Math.min(cam.H, Math.ceil(floor) + 6);
     // Hidden runs: every 4th sample, pushed below what covers it (as upstream).
     const keep = pts.map(
       (_, k) => visible[k] || visible[k - 1] || visible[k + 1] || k % 4 === 0 || k === S
@@ -277,7 +306,7 @@ function duneSlices(
       const to = ks[Math.min(ks.length - 1, i + 1)];
       let low = pts[k].y;
       for (let j = from; j <= to; j++) low = Math.max(low, Math.min(front[j], cam.H) + 1);
-      return { x: pts[k].x, y: low };
+      return { x: pts[k].x, y: Math.min(low, floor) };
     });
     // Gradient stops by piecewise-linear fit (3D2-04): a segment from the
     // last stop is extended while every visible sample inside it stays within
@@ -336,13 +365,141 @@ function duneSlices(
       );
       fill = `url(#${id})`;
     }
-    els.push(`<path d="${relPath(outline)}V${cam.H}H${Math.round(x0)}Z" fill="${fill}"/>`);
+    els.push(`<path d="${relPath(outline)}V${floor}H${Math.round(x0)}Z" fill="${fill}"/>`);
     if (o.after) {
       const zNext = nearer < 0 ? o.zNear : zs[nearer];
       els.push(o.after({ index: idx, z, zNext, xs, hs, pts, visible }));
     }
   });
-  return { defs: defs.join("\n"), elements: `<g id="${o.id}">${els.join("")}</g>` };
+  return {
+    defs: defs.join("\n"),
+    elements: `<g id="${o.id}">${els.join("")}</g>`,
+    depth: { zs, prof },
+  };
+}
+
+/** The slicer's own profiles, reused to find what each pixel looks at. */
+interface DepthMap {
+  zs: number[];
+  prof: Array<{ xs: number[]; hs: number[]; pts: Array<{ x: number; y: number }> }>;
+}
+
+// ─── Isobands: fine relief as a few smooth-edged paths ───────────────────────
+/**
+ * Closed outlines of {value ≥ level} on a raster (marching squares), as one
+ * path. Fine shading that would cost a gradient stop per ripple per slice is
+ * computed per raster cell instead and traced at a few low-contrast levels:
+ * thousands of features, a handful of elements. Holes run the other way round,
+ * so the default non-zero fill rule leaves them open.
+ */
+function isoPath(
+  f: Float32Array,
+  w: number,
+  h: number,
+  level: number,
+  at: { x: number; y: number; step: number },
+  minPts: number
+): string {
+  const v = (i: number, j: number) =>
+    i <= 0 || j <= 0 || i >= w - 1 || j >= h - 1 ? -1e3 : f[j * w + i] - level;
+  // Edge ids: 2·cell for the edge to the right of a node, +1 for the one below.
+  const next = new Int32Array(2 * w * h).fill(-1);
+  const link = (a: number, b: number) => {
+    next[a] = b;
+  };
+  for (let j = 0; j < h - 1; j++)
+    for (let i = 0; i < w - 1; i++) {
+      const a = v(i, j);
+      const b = v(i + 1, j);
+      const c = v(i + 1, j + 1);
+      const d = v(i, j + 1);
+      const code = (a >= 0 ? 8 : 0) | (b >= 0 ? 4 : 0) | (c >= 0 ? 2 : 0) | (d >= 0 ? 1 : 0);
+      if (code === 0 || code === 15) continue;
+      const T = 2 * (j * w + i);
+      const L = T + 1;
+      const R = 2 * (j * w + i + 1) + 1;
+      const B = 2 * ((j + 1) * w + i);
+      // Inside stays on the right-hand side of every segment.
+      if (code === 1) link(B, L);
+      else if (code === 2) link(R, B);
+      else if (code === 3) link(R, L);
+      else if (code === 4) link(T, R);
+      else if (code === 5) {
+        link(T, L);
+        link(B, R);
+      } else if (code === 6) link(T, B);
+      else if (code === 7) link(T, L);
+      else if (code === 8) link(L, T);
+      else if (code === 9) link(B, T);
+      else if (code === 10) {
+        link(L, B);
+        link(R, T);
+      } else if (code === 11) link(R, T);
+      else if (code === 12) link(L, R);
+      else if (code === 13) link(B, R);
+      else link(L, B);
+    }
+  const point = (e: number) => {
+    const cell = e >> 1;
+    const i = cell % w;
+    const j = (cell - i) / w;
+    const a = v(i, j);
+    const b = e & 1 ? v(i, j + 1) : v(i + 1, j);
+    const t = a <= -999 || b <= -999 ? 0.5 : a / (a - b);
+    return {
+      x: at.x + at.step * (i + (e & 1 ? 0 : t)),
+      y: at.y + at.step * (j + (e & 1 ? t : 0)),
+    };
+  };
+  const out: string[] = [];
+  for (let e0 = 0; e0 < next.length; e0++) {
+    if (next[e0] < 0) continue;
+    const pts: Array<{ x: number; y: number }> = [];
+    let e = e0;
+    while (next[e] >= 0) {
+      pts.push(point(e));
+      const nx = next[e];
+      next[e] = -1;
+      e = nx;
+    }
+    if (pts.length < minPts) continue;
+    const slim = simplify(pts, 0.55);
+    if (slim.length > 2) out.push(`${relPath(slim)}z`);
+  }
+  return out.join("");
+}
+
+/** Douglas–Peucker with an explicit stack; keeps the first and last point. */
+function simplify(pts: Array<{ x: number; y: number }>, tol: number) {
+  const keep = new Uint8Array(pts.length);
+  const mid = pts.length >> 1;
+  keep[0] = keep[mid] = keep[pts.length - 1] = 1;
+  const todo: Array<[number, number]> = [
+    [0, mid],
+    [mid, pts.length - 1],
+  ];
+  while (todo.length) {
+    const [a, b] = todo.pop() as [number, number];
+    const ux = pts[b].x - pts[a].x;
+    const uy = pts[b].y - pts[a].y;
+    const l = Math.hypot(ux, uy);
+    let worst = tol;
+    let wi = -1;
+    for (let i = a + 1; i < b; i++) {
+      const px = pts[i].x - pts[a].x;
+      const py = pts[i].y - pts[a].y;
+      const e = l < 1e-6 ? Math.hypot(px, py) : Math.abs(ux * py - uy * px) / l;
+      if (e > worst) {
+        worst = e;
+        wi = i;
+      }
+    }
+    if (wi >= 0) {
+      keep[wi] = 1;
+      todo.push([a, wi], [wi, b]);
+    }
+  }
+  return pts.filter((_, i) => keep[i] === 1);
 }
 
 /** Per-platform camera and moon placement (fractions of the frame). */
@@ -513,12 +670,19 @@ export function desertNightMotif(p: BrickParams): ComposedWallpaper {
     // Small dunes: phase warped so crests bend and branch, amplitude varies,
     // and they fade out by z ≈ 80 (band limit: a 7 m dune there is a few px,
     // and kept further it aliases into hatching on the far slopes).
-    const near = 1 - smooth(30, 80, z);
+    const near = 1 - smooth(30, 84, z);
     let small = 0;
     if (near > 0) {
       const ph = u / 7 + 0.9 * warpN(v * 0.045, u * 0.03) + 0.35 * warpN(v * 0.11 + 17, u * 0.09);
       const amp = 0.75 * (0.45 + 0.55 * ampN(x * 0.05, z * 0.05)) * near;
       small = amp * duneProfile(ph - Math.floor(ph), brink(7, z));
+      // Finer secondary dunes riding on them, in loose patches, gone by z ≈ 50.
+      const fine = smooth(9, 16, z) * (1 - smooth(28, 50, z));
+      if (fine > 0) {
+        const pf = (u + 0.25 * v) / 3.1 + 0.8 * warpN(v * 0.13 + 40, u * 0.1 + 8);
+        const af = 0.22 * fine * smooth(-0.25, 0.5, ampN(x * 0.09 + 30, z * 0.09));
+        small += af * duneProfile(pf - Math.floor(pf), brink(3.1, z));
+      }
     }
     // Draa: large swells (wavelength ~26) with the same asymmetry. Their
     // height rises and falls along each crest, so skyline crests break into
@@ -587,9 +751,18 @@ export function desertNightMotif(p: BrickParams): ComposedWallpaper {
     return sl * 22 * (1 - Math.exp(-u / 22));
   };
   /** Signed distance from the crest across it (positive = slip side). */
+  // (The crest's terms depend on z alone: kept for the last z asked for.)
+  let sideZ = Number.NaN;
+  let sideX = 0;
+  let sideK = 1;
   const heroSide = (x: number, z: number) => {
-    const slope = (crestX(z + 0.05) - crestX(z - 0.05)) / 0.1;
-    return (x - crestX(z)) / Math.sqrt(1 + slope * slope);
+    if (z !== sideZ) {
+      const slope = (crestX(z + 0.05) - crestX(z - 0.05)) / 0.1;
+      sideZ = z;
+      sideX = crestX(z);
+      sideK = 1 / Math.sqrt(1 + slope * slope);
+    }
+    return (x - sideX) * sideK;
   };
   const hero = (x: number, z: number) => {
     const d = heroSide(x, z);
@@ -597,10 +770,10 @@ export function desertNightMotif(p: BrickParams): ComposedWallpaper {
     // summit and the horn, and wind-worn near the viewer so the terminator
     // dissolves into a soft, sand-blown fade instead of being cut by the frame.
     const rc =
-      0.09 +
-      0.22 * Math.exp(-(((z - 14) / 3) ** 2)) +
-      0.12 * Math.exp(-(((z - 9) / 1.4) ** 2)) +
-      1.7 * (1 - smooth(2.6, 6.5, z));
+      0.03 +
+      0.13 * Math.exp(-(((z - 14) / 3) ** 2)) +
+      0.025 * Math.exp(-(((z - 9) / 1.4) ** 2)) +
+      1.5 * (1 - smooth(2.6, 6, z));
     const u = softAbs(d, rc);
     const slipSide = smooth(-rc, rc, d);
     // The brink's height wanders a little along the crest (uneven, not ruled).
@@ -611,9 +784,6 @@ export function desertNightMotif(p: BrickParams): ComposedWallpaper {
     return base + lump;
   };
 
-  // Wind ripples were tried (z 3.5–9, windward only) and dropped: lit, they
-  // were too faint to read; in shadow they modulated the sky bounce into
-  // faint hatching (lesson 10). The near field stays calm.
   const height = (x: number, z: number) => smax(field(x, z), hero(x, z), 0.45);
 
   // ── Shading from the normal, with cast shadows ────────────────────────────
@@ -656,17 +826,284 @@ export function desertNightMotif(p: BrickParams): ComposedWallpaper {
     if (slip === 0) return 0;
     return slip * smooth(-0.6, 0.2, hero(x, z) - field(x, z));
   };
+
+  // ── Fine relief: wind ripples and avalanche tongues ───────────────────────
+  const rippleWarp = valueNoise2D(key("ripple-warp"), 64);
+  const ripplePatch = valueNoise2D(key("ripple-patch"), 64);
+  const LAMBDA = 0.125; // ripple wavelength (world units)
+  // Y-forks: a pair of opposite dislocations a stretch apart along the crests.
+  // The phase each pair adds is the angle its two ends subtend, which jumps by
+  // one whole cycle across the line between them: one crest ends there, its
+  // neighbours close in, as in real ripple fields.
+  const forkRng = key("ripple-forks");
+  const FCELL = 2;
+  const forks = new Map<number, Array<[number, number, number, number]>>();
+  const cellOf = (x: number, z: number) =>
+    (Math.floor(x / FCELL) + 512) * 1024 + Math.floor(z / FCELL) + 512;
+  for (let i = 0; i < 1600; i++) {
+    const x = -22 + 44 * forkRng();
+    const z = 1.5 + 30 * forkRng();
+    const len = (0.22 + 0.7 * forkRng()) * (forkRng() < 0.5 ? -1 : 1);
+    const off = 0.12 * (forkRng() - 0.5);
+    const f: [number, number, number, number] = [
+      x,
+      z,
+      x + -wz * len + wx * off,
+      z + wx * len + wz * off,
+    ];
+    const id = cellOf(x, z);
+    const list = forks.get(id);
+    if (list) list.push(f);
+    else forks.set(id, [f]);
+  }
+  const forkPhase = (x: number, z: number) => {
+    let ph = 0;
+    for (let i = -1; i <= 1; i++)
+      for (let j = -1; j <= 1; j++) {
+        const list = forks.get(cellOf(x + i * FCELL, z + j * FCELL));
+        if (!list) continue;
+        for (const [ax, az, bx, bz] of list) {
+          const px = ax - x;
+          const pz = az - z;
+          const w = 1 - smooth(1.1, 1.95, Math.hypot(px, pz));
+          if (w <= 0) continue;
+          const qx = bx - x;
+          const qz = bz - z;
+          ph += (w * Math.atan2(px * qz - pz * qx, px * qx + pz * qz)) / (2 * Math.PI);
+        }
+      }
+    return ph;
+  };
+  /** Ripple slope along the wind over one wavelength: long stoss, short lee. */
+  const rippleSlope = (t: number) =>
+    t < 0.62 ? 0.61 * Math.sin((Math.PI * t) / 0.62) : -Math.sin((Math.PI * (t - 0.62)) / 0.38);
+  /** The lightness ramp of `surface`, as a number (1 = sandLit). */
+  const ramp = (direct: number) => smooth(0.04, 0.46, direct) + 0.55 * smooth(0.46, 0.62, direct);
+
+  // Avalanche tongues: grain flows that let go at the brink and ran down the
+  // slip face. Each is a shallow channel at the top that swells into a lobe
+  // with a rounded toe; [z on the crest, half-width, length, relief, bend].
+  const flowRng = key("flows");
+  const flows: Array<[number, number, number, number, number]> = [];
+  // They let go in clusters (one failure sets off its neighbours), with calm
+  // stretches of slip face between. Only on the near face: on the far one,
+  // seen head-on, they shrink to dark stubs.
+  for (let z = 4.5; z < 9.6; ) {
+    z += (0.3 + 1.3 * flowRng()) * (0.5 + z / 16);
+    const inCluster = 2 + Math.floor(5 * flowRng());
+    for (let i = 0; i < inCluster; i++) {
+      z += 0.1 + 0.22 * flowRng();
+      const size = 0.5 + 0.6 * flowRng() ** 1.5;
+      flows.push([
+        z,
+        0.13 * size,
+        (0.7 + 1.7 * flowRng()) * size,
+        0.35 + 0.65 * flowRng(),
+        flowRng() - 0.5,
+      ]);
+    }
+  }
+  const flowHeight = (z: number, d: number) => {
+    let h = 0;
+    for (const [zc, wd, len, a, bend] of flows) {
+      const s = d / len;
+      if (s < 0 || s > 1.3) continue;
+      const half = wd * (0.55 + 0.75 * s);
+      const u = (z - zc - bend * 0.3 * d - 0.05 * rippleWarp(d * 1.7, zc * 3)) / half;
+      if (Math.abs(u) > 1.5) continue;
+      const toe = s + 0.16 * u * u; // rounded front
+      const body = smooth(0, 0.45, s) * (1 - smooth(0.7, 1.06, toe));
+      const across = 1 - smooth(0.2, 1.35, Math.abs(u));
+      h += a * wd * body * across * (-0.1 + 0.55 * smooth(0.15, 0.8, s));
+    }
+    return h;
+  };
+
+  /**
+   * Shades the fine relief per raster cell: what the pixel looks at comes from
+   * the slicer's own profiles, the smooth normal and cast shadow from the
+   * height field, the ripple tilts that normal, and the DIFFERENCE between the
+   * tilted and the smooth surface's light is traced as isobands. In shadow the
+   * difference is zero by itself, so ripples die out there; they also fade
+   * where they get finer than the picture can carry.
+   */
+  const sandRelief = (depth: DepthMap): BrickOutput => {
+    const px = Math.max(0.5, Math.min(1, W / 3840));
+    const step = 2 * px;
+    const { zs, prof } = depth;
+    const S = prof[0].pts.length - 1;
+    const C = zs.length - 1;
+    const y0 = Math.floor(H * 0.44);
+    const DY = 3; // macro rows are every 3rd raster row
+    const rows = Math.floor((H - y0) / step) + 2;
+    const mrows = Math.floor((rows - 1) / DY) + 2;
+    // Macro grid: one column per profile sample, one row per 3 raster rows.
+    const F = 9; // x z gx gz shadow phase slip side valid
+    const M = new Float32Array((S + 1) * mrows * F);
+    for (let k = 0; k <= S; k++) {
+      let e = H + 3 * DY * step;
+      let r = mrows - 1;
+      // Below the nearest slice there is no profile to look up.
+      while (r >= 0 && y0 + r * DY * step > prof[C].pts[k].y + DY * step && prof[C].pts[k].y < H)
+        r--;
+      for (let i = C - 1; i >= 0 && r >= 0; i--) {
+        const y = prof[i].pts[k].y;
+        if (y >= e) continue;
+        const yN = prof[i + 1].pts[k].y;
+        while (r >= 0 && y0 + r * DY * step > y) {
+          const row = Math.min(y0 + r * DY * step, H - 1);
+          const t = Math.max(0, Math.min(1, (yN - row) / (yN - y || 1)));
+          const z = zs[i + 1] + (zs[i] - zs[i + 1]) * t;
+          if (z < 34) {
+            const x = (prof[i].xs[k] / zs[i]) * z;
+            const d = 0.008 * z;
+            const h = height(x, z);
+            const gx = (height(x + d, z) - height(x - d, z)) / (2 * d);
+            const gz = (height(x, z + d) - height(x, z - d)) / (2 * d);
+            const lam = (-gx * Ln[0] + Ln[1] - gz * Ln[2]) / Math.hypot(gx, 1, gz);
+            const u = x * wx + z * wz;
+            const v = -x * wz + z * wx;
+            // Crests bend toward the contour lines where the sand is tilted
+            // (grains creep downslope), and wander at two scales.
+            const phase =
+              (u + 0.55 * h) / LAMBDA +
+              2.1 * rippleWarp(u * 0.5, v * 0.42) +
+              0.5 * rippleWarp(u * 1.9 + 9, v * 1.3 + 4);
+            const o = (r * (S + 1) + k) * F;
+            const side = heroSide(x, z);
+            M[o] = x;
+            M[o + 1] = z;
+            M[o + 2] = gx;
+            M[o + 3] = gz;
+            M[o + 4] = lam > 0.02 ? shadowAt(x, z, h) : 0;
+            M[o + 5] = phase;
+            M[o + 6] = hero(x, z) > field(x, z) - 0.05 ? smooth(0, 0.25, side) : 0;
+            M[o + 7] = side;
+            M[o + 8] = 1;
+          }
+          r--;
+        }
+        e = y;
+      }
+    }
+    const cols = Math.floor(W / step) + 3;
+    const light2 = new Float32Array(cols * rows);
+    const dark2 = new Float32Array(cols * rows);
+    const flowUp = new Float32Array(cols * rows);
+    const flowDown = new Float32Array(cols * rows);
+    const x00 = prof[0].pts[0].x;
+    const dxs = (prof[0].pts[S].x - x00) / S;
+    const q = new Float64Array(F);
+    // Skylight on the shadowed slip face: from above and the moonward glow.
+    const A = norm3([-0.55, 0.6, 0.15]);
+    for (let j = 0; j < rows; j++) {
+      const mr = Math.min(mrows - 2, Math.floor(j / DY));
+      const fy = j / DY - mr;
+      for (let i = 0; i < cols; i++) {
+        const sx = (i - 1) * step;
+        const kf = (sx - x00) / dxs;
+        const k = Math.max(0, Math.min(S - 1, Math.floor(kf)));
+        const fx = Math.min(1, Math.max(0, kf - k));
+        const a = (mr * (S + 1) + k) * F;
+        const b = a + F;
+        const c2 = a + (S + 1) * F;
+        const d2 = c2 + F;
+        if (!(M[a + 8] && M[b + 8] && M[c2 + 8] && M[d2 + 8])) continue;
+        const za = M[a + 1];
+        // A jump in depth is a silhouette: nothing is interpolated across it.
+        const jump = Math.max(
+          Math.abs(M[b + 1] - za),
+          Math.abs(M[c2 + 1] - za),
+          Math.abs(M[d2 + 1] - za)
+        );
+        const whole = 1 - smooth(0.05, 0.12, jump / za);
+        if (whole <= 0) continue;
+        for (let m = 0; m < 8; m++)
+          q[m] =
+            (M[a + m] * (1 - fx) + M[b + m] * fx) * (1 - fy) +
+            (M[c2 + m] * (1 - fx) + M[d2 + m] * fx) * fy;
+        const [x, z, gx, gz, sh, phase, slip, side] = q;
+        const clearAir = whole * (1 - hazeAt(atm, z));
+        let val = 0;
+        if (slip < 0.98 && sh > 0.01) {
+          // Cycles per px, from the macro phase: too fine to carry → fade.
+          const fr =
+            Math.hypot((M[b + 5] - M[a + 5]) / dxs, (M[c2 + 5] - M[a + 5]) / (DY * step)) * px;
+          const carry = 1 - smooth(1 / 22, 1 / 11, fr);
+          const lee = gx * wx + gz * wz; // < 0 on a dune's own slip face
+          const amp =
+            0.24 *
+            carry *
+            // Far patches would be broken dashes; right at the feet, calmer.
+            (1 - smooth(12, 21, side > -6 && side < 0.3 ? 0 : z)) *
+            (0.5 + 0.5 * smooth(2.4, 4.5, z)) *
+            (1 - slip) *
+            smooth(-0.02, -0.4, side < 0.3 && z > 3 ? side : -1) *
+            smooth(-0.42, -0.2, lee) *
+            (0.2 +
+              0.8 *
+                smooth(
+                  -0.5,
+                  0.45,
+                  0.7 * ripplePatch(x * 0.32, z * 0.32) + 0.5 * ripplePatch(x * 1.1 + 20, z * 1.1)
+                ));
+          if (amp > 0.01) {
+            const ph = phase + forkPhase(x, z);
+            const s = amp * rippleSlope(ph - Math.floor(ph));
+            const l0 = (-gx * Ln[0] + Ln[1] - gz * Ln[2]) / Math.hypot(gx, 1, gz);
+            const rx = gx + s * wx;
+            const rz = gz + s * wz;
+            const l1 = (-rx * Ln[0] + Ln[1] - rz * Ln[2]) / Math.hypot(rx, 1, rz);
+            val = ramp(Math.max(0, l1) * sh) - ramp(Math.max(0, l0) * sh);
+          }
+        }
+        if (slip > 0.02 && side < 4 && z > 3.2) {
+          const e = 0.02;
+          const f0 = flowHeight(z, side);
+          const fz = (flowHeight(z + e, side) - f0) / e;
+          const fd = (flowHeight(z, side + e) - f0) / e;
+          if (fz !== 0 || fd !== 0) {
+            const l0 = (-gx * A[0] + A[1] - gz * A[2]) / Math.hypot(gx, 1, gz);
+            const rx = gx + fd;
+            const rz = gz + fz;
+            const l1 = (-rx * A[0] + A[1] - rz * A[2]) / Math.hypot(rx, 1, rz);
+            const g = clearAir * slip * (l1 - l0) * smooth(3.2, 5, z);
+            flowUp[j * cols + i] = g;
+            flowDown[j * cols + i] = -g;
+          }
+        }
+        val *= clearAir;
+        light2[j * cols + i] = val;
+        dark2[j * cols + i] = -val;
+      }
+    }
+    const deepSlip = shade(sandShadow, 0.75);
+    const at = { x: -step, y: y0, step };
+    const band = (f: Float32Array, levels: number[], fill: string, alpha: number) =>
+      levels
+        .map(l => isoPath(f, cols, rows, l, at, 14))
+        .filter(Boolean)
+        .map(d => `<path d="${d}" fill="${fill}" fill-opacity="${alpha}"/>`)
+        .join("");
+    return {
+      defs: "",
+      elements: `<g id="dn-ripples">${band(dark2, [0.03, 0.08, 0.14, 0.21, 0.29, 0.38], sandShadow, 0.08)}${band(light2, [0.03, 0.07, 0.12, 0.18], sandGlint, 0.07)}${band(flowDown, [0.012, 0.03, 0.055, 0.085], deepSlip, 0.09)}${band(flowUp, [0.012, 0.03, 0.055, 0.085], bounce, 0.09)}</g>`,
+    };
+  };
+
   const terrain = duneSlices({
     id: "dn-t",
     cam,
     atm,
     height,
     light,
-    zNear: 2.2,
+    // The tall phone frame looks down to z ≈ 1.4: the nearest slice must lie
+    // in front of that, or its colours run down to the frame's edge.
+    zNear: H > W ? 1.2 : 2.2,
     zFar: 220,
     // Dense candidates: near the horizon 1/z spacing is sparse, and an oblique
     // far crest then shows as scalloped teeth on the skyline.
-    candidates: 5000,
+    candidates: H > W ? 9000 : 5000,
     // 3D2-04: the slip-face hatch had two causes, measured with
     // spike/wallpapers/desert-night-slip-diag.ts (|ΔL| at slice boundaries):
     // gradient-stop error (fixed by the piecewise-linear fit in duneSlices)
@@ -680,9 +1117,13 @@ export function desertNightMotif(p: BrickParams): ComposedWallpaper {
     // sand (≈ 0.0046 L); the grain covers the rest. Halving it on the slip
     // face cost ~8k elements (split-complementary 32k > 30k budget), so no.
     tolerance: 0.005,
+    // Narrow enough for a crisp brink near by; wide again far off, where a
+    // narrow difference would pick up single oblique crests and comb.
+    eps: z => 0.008 + 0.014 * smooth(22, 55, z),
     surface,
   });
-  layers.push(terrain);
+  layers.push({ defs: terrain.defs, elements: terrain.elements });
+  layers.push(sandRelief(terrain.depth));
 
   // ── Grain: kills banding in the dark gradients ────────────────────────────
   layers.push(grainBrick("dn-grain", W, H, moonLight, 0.035));

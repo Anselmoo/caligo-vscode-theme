@@ -1,7 +1,7 @@
 {
-  "vscodeVersion": "1.142.0",
-  "sourceCommit": "d956e8a6ac5d904486557eea07e1d6bd62a4d36f",
-  "fetchedAt": "2026-10-21T18:38:24.604Z",
+  "vscodeVersion": "1.151.1",
+  "sourceCommit": "5333c1dd678257d8b3d71cbd683e0923ad2d3d0d",
+  "fetchedAt": "2026-12-25T05:59:28.103Z",
   "colors": [
     {
       "id": "actionBar.toggledBackground",
@@ -193,6 +193,20 @@
       ]
     },
     {
+      "id": "agentsActivityBar.background",
+      "sources": [
+        "known",
+        "registered"
+      ]
+    },
+    {
+      "id": "agentsActivityBar.border",
+      "sources": [
+        "known",
+        "registered"
+      ]
+    },
+    {
       "id": "agentsBadge.background",
       "sources": [
         "known",
@@ -256,7 +270,49 @@
       ]
     },
     {
+      "id": "agentsCIBanner.border",
+      "sources": [
+        "known",
+        "registered"
+      ]
+    },
+    {
+      "id": "agentsCIBanner.buttonBackground",
+      "sources": [
+        "known",
+        "registered"
+      ]
+    },
+    {
+      "id": "agentsCIBanner.buttonForeground",
+      "sources": [
+        "known",
+        "registered"
+      ]
+    },
+    {
+      "id": "agentsCIBanner.buttonHoverBackground",
+      "sources": [
+        "known",
+        "registered"
+      ]
+    },
+    {
+      "id": "agentsCIBanner.iconForeground",
+      "sources": [
+        "known",
+        "registered"
+      ]
+    },
+    {
       "id": "agentsDetail.background",
+      "sources": [
+        "known",
+        "registered"
+      ]
+    },
+    {
+      "id": "agentSessionNeedsInput.foreground",
       "sources": [
         "known",
         "registered"
@@ -299,13 +355,6 @@
     },
     {
       "id": "agentsMobileDiff.deletedForeground",
-      "sources": [
-        "known",
-        "registered"
-      ]
-    },
-    {
-      "id": "agentsMobileDiff.modifiedForeground",
       "sources": [
         "known",
         "registered"
@@ -404,6 +453,13 @@
     },
     {
       "id": "agentsVoice.speakingForeground",
+      "sources": [
+        "known",
+        "registered"
+      ]
+    },
+    {
+      "id": "agentsWindowGraphic.orange",
       "sources": [
         "known",
         "registered"
@@ -676,6 +732,20 @@
       ]
     },
     {
+      "id": "chat.fusionBadgeGradientEnd",
+      "sources": [
+        "known",
+        "registered"
+      ]
+    },
+    {
+      "id": "chat.fusionBadgeGradientStart",
+      "sources": [
+        "known",
+        "registered"
+      ]
+    },
+    {
       "id": "chat.inputWorkingBorderColor1",
       "sources": [
         "known",
@@ -822,7 +892,8 @@
       "sources": [
         "known",
         "registered"
-      ]
+      ],
+      "deprecated": true
     },
     {
       "id": "chat.workingProgressInsidersIconForeground",
@@ -965,6 +1036,48 @@
     },
     {
       "id": "commentsView.unresolvedIcon",
+      "sources": [
+        "known",
+        "registered"
+      ]
+    },
+    {
+      "id": "confetti.color1",
+      "sources": [
+        "known",
+        "registered"
+      ]
+    },
+    {
+      "id": "confetti.color2",
+      "sources": [
+        "known",
+        "registered"
+      ]
+    },
+    {
+      "id": "confetti.color3",
+      "sources": [
+        "known",
+        "registered"
+      ]
+    },
+    {
+      "id": "confetti.color4",
+      "sources": [
+        "known",
+        "registered"
+      ]
+    },
+    {
+      "id": "confetti.color5",
+      "sources": [
+        "known",
+        "registered"
+      ]
+    },
+    {
+      "id": "confetti.color6",
       "sources": [
         "known",
         "registered"
@@ -1917,6 +2030,13 @@
       ]
     },
     {
+      "id": "editorCommentsWidget.rangeBorder",
+      "sources": [
+        "known",
+        "registered"
+      ]
+    },
+    {
       "id": "editorCommentsWidget.replyInputBackground",
       "sources": [
         "known",
@@ -2212,6 +2332,13 @@
     },
     {
       "id": "editorHoverWidget.highlightForeground",
+      "sources": [
+        "known",
+        "registered"
+      ]
+    },
+    {
+      "id": "editorHoverWidget.linkForeground",
       "sources": [
         "known",
         "registered"
@@ -4116,6 +4243,7 @@
     {
       "id": "modernActivityBar.background",
       "sources": [
+        "known",
         "registered"
       ]
     },
@@ -4253,6 +4381,27 @@
     },
     {
       "id": "modernSash.gripForeground",
+      "sources": [
+        "known",
+        "registered"
+      ]
+    },
+    {
+      "id": "modernSideBar.background",
+      "sources": [
+        "known",
+        "registered"
+      ]
+    },
+    {
+      "id": "modernSideBar.border",
+      "sources": [
+        "known",
+        "registered"
+      ]
+    },
+    {
+      "id": "modernSideBar.foreground",
       "sources": [
         "known",
         "registered"
@@ -4680,6 +4829,13 @@
     },
     {
       "id": "panelTitle.border",
+      "sources": [
+        "known",
+        "registered"
+      ]
+    },
+    {
+      "id": "panelTitle.connectedTabsBorder",
       "sources": [
         "known",
         "registered"
@@ -5394,6 +5550,13 @@
     },
     {
       "id": "sideBarTitle.border",
+      "sources": [
+        "known",
+        "registered"
+      ]
+    },
+    {
+      "id": "sideBarTitle.connectedTabsBorder",
       "sources": [
         "known",
         "registered"

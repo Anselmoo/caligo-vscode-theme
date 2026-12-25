@@ -305,7 +305,6 @@ const matrix = computed(() =>
 .meter__mark span {
   position: absolute;
   top: calc(100% + 6px);
-  translate: -50% 0;
   color: var(--fg-muted);
   font-family: var(--font-mono);
   font-size: 0.7rem;
@@ -318,6 +317,15 @@ const matrix = computed(() =>
 
 .meter__mark--aaa {
   left: var(--aaa);
+}
+
+/* The marks sit close together, so the labels run away from each other. */
+.meter__mark--aa span {
+  right: 0;
+}
+
+.meter__mark--aaa span {
+  left: 0;
 }
 
 /* Ink roles: each role's contrast against the page, as a bar in its own colour. */

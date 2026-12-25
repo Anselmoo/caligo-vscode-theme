@@ -4,6 +4,7 @@ import { designTokensFormatter } from "./design-tokens.js";
 import { jsonFlatFormatter } from "./json-flat.js";
 import { jsonGroupedFormatter } from "./json-grouped.js";
 import { scssVariablesFormatter } from "./scss-variables.js";
+import { bashFormatter, fishFormatter, zshFormatter } from "./shell.js";
 import { tailwindConfigFormatter } from "./tailwind-config.js";
 import type { ExportFormat, ExportFormatter } from "./types.js";
 
@@ -15,6 +16,9 @@ export const EXPORT_FORMATTERS: ExportFormatter[] = [
   tailwindConfigFormatter,
   jsonFlatFormatter,
   jsonGroupedFormatter,
+  bashFormatter,
+  zshFormatter,
+  fishFormatter,
 ];
 
 export function getFormatter(format: ExportFormat): ExportFormatter {

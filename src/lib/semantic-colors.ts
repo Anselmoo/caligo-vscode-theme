@@ -606,3 +606,39 @@ export function deriveAnsiPalette(bg: OkLch): DerivedAnsiPalette {
 
   return out;
 }
+
+/**
+ * Fixed hues of the `charts.*` colours.
+ *
+ * VS Code reads these by name: a failed step is `charts.red`, a passed one `charts.green`. They are
+ * therefore the ANSI hues plus an orange, never the accent-relative decorative wheel, which turned
+ * `charts.red` lime on a teal accent.
+ */
+export const CHART_HUES = {
+  red: ANSI_HUES.red,
+  orange: 58,
+  yellow: ANSI_HUES.yellow,
+  green: ANSI_HUES.green,
+  blue: ANSI_HUES.blue,
+  purple: ANSI_HUES.magenta,
+} as const;
+
+export type DerivedChartPalette = Record<keyof typeof CHART_HUES, string>;
+
+/** Derive the chart colours: the ANSI colours of the same background, plus an orange solved alike. */
+export function deriveChartPalette(bg: OkLch, ansi: DerivedAnsiPalette): DerivedChartPalette {
+  return {
+    red: ansi.red,
+    orange: toHex(
+      solveForContrast({
+        hue: CHART_HUES.orange,
+        backgroundHex: toHex(bg),
+        targetLc: SEMANTIC_TARGET_LC,
+      }).color
+    ),
+    yellow: ansi.yellow,
+    green: ansi.green,
+    blue: ansi.blue,
+    purple: ansi.magenta,
+  };
+}

@@ -41,6 +41,13 @@ function makeTheme(overrides: Partial<ThemeIndexEntry> = {}): ThemeIndexEntry {
       keywords: "#71fff7",
       decorator: "#b79cff",
     },
+    terminal: {
+      background: "#0f0e17",
+      foreground: "#e6e4f0",
+      cursor: "#63b0fd",
+      selection: "#1c365c",
+      ansi: Array.from({ length: 16 }, () => "#808080"),
+    },
     core: [],
     oklch: {
       accent: { l: 0.65, c: 0.15, h: 250 },

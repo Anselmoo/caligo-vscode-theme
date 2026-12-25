@@ -3,9 +3,11 @@
  *
  * Concept: one broad river of light climbs out of the horizon. The galactic
  * core sits a few degrees up, right of the text pill, so the ground cuts its
- * lower lobes and it reads as a bulge of the band, not a closed oval. A few
- * short dust lanes (the Great Rift, a dark tongue reaching into the bulge, two
- * detached patches) break the band into uneven clouds; they never run abreast.
+ * lower lobes and it reads as a bulge of the band, not a closed oval. What
+ * looks like mist resolves into a crowd of ~50,000 faint stars whose density
+ * follows the band's own light; the Great Rift and its side branches fray
+ * through it as fractal dust. A still pond on the plain holds a dim, upside-
+ * down piece of the core, and three trees on the right give the sky its scale.
  * The quiet sky is the point: no moon, no meteor, no cabin.
  *
  * World: the sky is a sphere at infinity. The band is a galactic frame — the
@@ -49,13 +51,17 @@
  * its hue in 8-bit, so the blur is the chosen fix. Renderers that drop
  * filters show the band unblurred (and, if they do not dither, unhatched).
  *
- * Personal touch: one faint emission knot inside the band near the core, and
- * the plain's swells catch the core's faint light on their facing side.
+ * Star budget: faint stars are zero-length round-cap subpaths binned into a few
+ * dozen paths (DotSheet, ~14 bytes each); only the ~200 brightest are elements.
+ * Fluxes follow power laws (field N(>f) ∝ f^−1.25), tints a stellar mix.
+ *
+ * Personal touch: the pond that keeps a little of the core's light, and a few
+ * emission patches (one with a teal heart) small enough to be found, not seen.
  */
 import { mergeBricks } from "../composer.js";
 import { MODE_COMPOSERS } from "../modes/index.js";
 import type { BrickOutput, BrickParams, ComposedWallpaper } from "../types.js";
-import { type Camera, terrainSlices, type V3, valueNoise2D } from "./scene3d.js";
+import { type Camera, project, terrainSlices, type V3, valueNoise2D } from "./scene3d.js";
 import {
   fbm1D,
   grainBrick,
@@ -65,6 +71,7 @@ import {
   n,
   rngFrom,
   shade,
+  smoothPath,
   tone,
 } from "./shared.js";
 
@@ -113,6 +120,36 @@ function puffGrad(id: string, color: string): string {
 <circle id="${id}" r="1" fill="url(#${id}g)"/>`;
 }
 
+/**
+ * Many round dots as a few paths: a zero-length subpath with round caps draws
+ * a disc, so a star costs ~14 bytes and no element of its own. Dots are binned
+ * by colour, diameter and opacity; each bin is one `<path>`.
+ */
+class DotSheet {
+  private bins = new Map<string, string[]>();
+  constructor(
+    private wStep: number,
+    private oStep: number
+  ) {}
+  add(x: number, y: number, r: number, col: string, op: number) {
+    const w = Math.max(1, Math.round((2 * r) / this.wStep)) * this.wStep;
+    const o = Math.max(1, Math.round(op / this.oStep)) * this.oStep;
+    const k = `${col}|${n(w, 2)}|${n(Math.min(1, o), 2)}`;
+    const d = `M${n(x)} ${n(y)}h0`;
+    const list = this.bins.get(k);
+    if (list) list.push(d);
+    else this.bins.set(k, [d]);
+  }
+  toString() {
+    return [...this.bins]
+      .map(([k, list]) => {
+        const [col, w, o] = k.split("|");
+        return `<path d="${list.join("")}" stroke="${col}" stroke-width="${w}"${o === "1" ? "" : ` opacity="${o}"`}/>`;
+      })
+      .join("");
+  }
+}
+
 /** Per-platform camera: horizon, focal, core position and band ascent at the core. */
 function cameraFor(p: BrickParams) {
   const { width: W, height: H } = p.viewBox;
@@ -136,7 +173,9 @@ export function nebulaNightMotif(p: BrickParams): ComposedWallpaper {
   const night = shade(c.bg, 0.7); // zenith
   const bandCool = keepLightness(tone(mix(c.variables, c.accent, 0.45), 0.4), 0.76, 0.86);
   const core = keepLightness(tone(c.types, 0.38), 0.8, 0.88);
-  const nebula = keepLightness(tone(c.constants, 0.5), 0.6, 0.72); // the emission knot
+  // Emission patches: hydrogen (the pink role) and, once, oxygen (the teal role).
+  const hydrogen = keepLightness(tone(c.constants, 0.75), 0.58, 0.7);
+  const oxygen = keepLightness(tone(c.keywords, 0.75), 0.58, 0.7);
   const starTint = keepLightness(mix(bandCool, core, 0.25), 0.88, 0.97);
   const airglow = keepLightness(mix(c.bg, bandCool, 0.12), bgL + 0.035, bgL + 0.07);
   const glowTint = keepLightness(mix(airglow, bandCool, 0.35), bgL + 0.05, bgL + 0.11);
@@ -228,11 +267,35 @@ export function nebulaNightMotif(p: BrickParams): ComposedWallpaper {
     return amp * (Math.exp(-0.5 * d * d) + 0.18 * Math.exp(-Math.abs(d) / 1.6));
   };
   const bulge = (l: number, b: number) =>
-    2.3 * Math.exp(-0.5 * ((l / 7.5) ** 2 + ((b - b0(0) + 0.6) / 5.2) ** 2));
+    2.1 * Math.exp(-0.5 * ((l / 7.5) ** 2 + ((b - b0(0) + 0.6) / 5.2) ** 2));
+  // Star clouds: compact, brighter condensations of the disc, crowded near the
+  // bulge (l, offset from the centre line, radii in degrees, strength).
+  const starClouds: Array<[number, number, number, number, number]> = [
+    [3.5, -3.1, 3.4, 1.7, 0.85],
+    [9.5, 2.7, 2.6, 1.3, 0.5],
+    [13, -2.2, 1.7, 1, 0.7],
+    [19.5, -2.6, 3, 1.3, 0.5],
+    [27, -3, 2.8, 1.5, 0.75],
+    [33, 2.4, 3.4, 1.2, 0.35],
+    [47, -2.6, 4.2, 1.5, 0.4],
+    [62, 1.4, 4.6, 1.7, 0.45],
+  ];
+  const clouds = (l: number, b: number) => {
+    let s = 0;
+    for (const [cl, cb, rl, rb, k] of starClouds) {
+      const u = (l - cl) / rl;
+      if (Math.abs(u) > 3) continue;
+      const v = (b - b0(l) - cb) / rb;
+      s += k * Math.exp(-0.5 * (u * u + v * v)) * (0.7 + 0.6 * cloudN2(l / 1.1 + 30, b / 0.8));
+    }
+    return s;
+  };
 
-  // Dust: a few short lanes, each on its own course across the band, plus a
-  // fine mottling. Lanes are interrupted by their own 1-D gate noise and their
-  // edges are roughened by 2-D noise, so none reads as a drawn line.
+  // Dust: formless volumes with fractal edges, never drawn lines. A smooth
+  // potential says where dust gathers (the Great Rift, side branches leaving
+  // it at an angle, two detached patches); four octaves of domain-warped 2-D
+  // noise decide where that potential condenses, so the lanes fray, split and
+  // leave islands at every scale. Everything is a transmission on band light.
   interface Lane {
     l0: number;
     l1: number;
@@ -245,41 +308,58 @@ export function nebulaNightMotif(p: BrickParams): ComposedWallpaper {
   const lanes: Lane[] = [
     // The Great Rift: leaves the bulge above the centre line and crosses the
     // band slowly, so it never runs parallel to the band's edges.
-    { l0: -2, l1: 52, bA: 1.6, bB: -1.4, w: 1.5, k: 0.92, ph: 3 },
-    // A dark tongue reaching into the bulge from above, at an angle.
-    { l0: -9, l1: -1, bA: 7, bB: 2.4, w: 0.85, k: 0.7, ph: 17 },
+    { l0: -6, l1: 56, bA: 1.9, bB: -1.2, w: 0.95, k: 1, ph: 3 },
+    // Its second strand: the rift splits, and starlight shows between the two.
+    { l0: 7, l1: 40, bA: 3, bB: 1.1, w: 0.55, k: 0.75, ph: 97 },
+    // Side branches: tongues that leave the rift and fade out across the band.
+    { l0: -9, l1: 3, bA: 7.4, bB: 2.2, w: 0.8, k: 0.8, ph: 17 },
+    { l0: 5, l1: 13, bA: 1.6, bB: 6.4, w: 0.7, k: 0.72, ph: 53 },
+    { l0: 6, l1: 17, bA: 0.8, bB: -3.9, w: 0.5, k: 0.62, ph: 61 },
+    { l0: 21, l1: 33, bA: 1.2, bB: 5, w: 0.75, k: 0.66, ph: 71 },
+    { l0: 34, l1: 46, bA: 0.2, bB: -4.2, w: 0.6, k: 0.6, ph: 83 },
     // Detached patches further up, on alternating sides.
-    { l0: 60, l1: 71, bA: -2.6, bB: -1.2, w: 0.9, k: 0.6, ph: 29 },
-    { l0: 80, l1: 92, bA: 2.2, bB: 0.8, w: 0.8, k: 0.5, ph: 41 },
+    { l0: 57, l1: 71, bA: -2.8, bB: -0.6, w: 0.9, k: 0.62, ph: 29 },
+    { l0: 76, l1: 92, bA: 2.4, bB: 0.4, w: 0.8, k: 0.55, ph: 41 },
   ];
   const dRng = key("dust");
   const gate = fbm1D(dRng, 3);
   const girth = fbm1D(dRng, 3);
-  const rough = valueNoise2D(dRng, 64);
-  const mottle = valueNoise2D(dRng, 64);
+  const dn = Array.from({ length: 6 }, () => valueNoise2D(dRng, 64));
   const dustAt = (l: number, b: number) => {
-    let d = 0;
     const bc = b - b0(l);
+    if (Math.abs(bc) > 11) return 0;
+    // Domain warp: bends the noise so its features are curls, not cells.
+    const wl = l + 1.5 * dn[0](l / 4.2 + 3, bc / 3 + 9);
+    const wb = bc + 0.95 * dn[1](l / 3.4 + 21, bc / 2.4 + 2);
+    let pot = 0;
     for (const ln of lanes) {
-      if (l < ln.l0 - 3 || l > ln.l1 + 3) continue;
-      const t = (l - ln.l0) / (ln.l1 - ln.l0);
-      const taper = smooth(-0.05, 0.25, t) * smooth(1.05, 0.7, t);
-      const centre = ln.bA + (ln.bB - ln.bA) * t + 0.5 * gate(l / 6 + ln.ph);
-      const w = ln.w * (0.6 + 0.8 * (0.5 + 0.5 * girth(l / 5 + ln.ph))) * (0.5 + 0.5 * taper);
-      const open = smooth(0.15, 0.45, 0.5 + 0.5 * gate(l / 3.2 + ln.ph * 2));
-      const edge = 0.75 + 0.5 * rough(l / 1.4 + ln.ph, b / 1.1);
-      const dd = (bc - centre) / w;
-      d = Math.max(d, ln.k * taper * open * clamp01(Math.exp(-0.5 * dd * dd) * edge));
+      if (wl < ln.l0 - 2 || wl > ln.l1 + 2) continue;
+      const t = (wl - ln.l0) / (ln.l1 - ln.l0);
+      const taper = smooth(-0.06, 0.2, t) * smooth(1.06, 0.6, t);
+      const centre = ln.bA + (ln.bB - ln.bA) * t + 0.6 * gate(wl / 6 + ln.ph);
+      const w = ln.w * (0.4 + 1.1 * (0.5 + 0.5 * girth(wl / 5 + ln.ph)));
+      const dd = (wb - centre) / w;
+      pot = Math.max(pot, ln.k * taper * Math.exp(-0.5 * dd * dd));
     }
-    // Fine mottling inside the band body only.
-    const m = smooth(0.58, 0.8, 0.5 + 0.5 * mottle(l / 2.2 + 9, b / 1.5 + 4));
-    d = Math.max(d, 0.4 * m * Math.exp(-0.5 * (bc / (1.4 * sigma(l))) ** 2));
-    return clamp01(d);
+    // Fractal detail, stretched along the plane (differential rotation).
+    let fr = 0;
+    let amp = 0.5;
+    let fq = 1;
+    for (let o = 0; o < 4; o++) {
+      fr += amp * dn[2 + o](wl * fq * 0.42 + o * 7, wb * fq * 0.72 + o * 13);
+      amp *= 0.6;
+      fq *= 2.1;
+    }
+    // Thin connecting filaments: the crests of one warped octave.
+    const fil = (1 - Math.abs(dn[2](wl / 2.6 + 40, wb / 1.7 + 8))) ** 5;
+    const inBand = Math.exp(-0.5 * (bc / (1.15 * sigma(l))) ** 2);
+    const v = pot * (0.84 + 1.5 * fr) + 0.36 * fr * inBand + 0.34 * fil * inBand * (0.35 + pot);
+    return smooth(0.1, 1.02, v);
   };
-  const tDust = (l: number, b: number) => 1 - 0.88 * dustAt(l, b);
+  const tDust = (l: number, b: number) => 1 - 0.9 * dustAt(l, b);
   /** Band emission before the atmosphere (dust included) and its warm share. */
   const emission = (l: number, b: number) => {
-    const dc = disc(l, b) * (0.45 + 1.1 * clumps(l, b));
+    const dc = disc(l, b) * (0.45 + 1.1 * clumps(l, b)) + clouds(l, b);
     const bu = bulge(l, b);
     return { I: (dc + bu) * tDust(l, b), raw: dc + bu, warm: bu / (dc + bu + 1e-6) };
   };
@@ -344,7 +424,8 @@ ${stops.map(s => `  <stop offset="${n(s.off, 4)}" stop-color="${s.col}"/>`).join
   <stop offset="1" stop-color="${glowTint}" stop-opacity="0"/>
 </radialGradient>
 ${ramp.map((col, i) => puffGrad(`na-b${i}`, col)).join("\n")}
-${puffGrad("na-e", nebula)}`,
+${puffGrad("na-h", hydrogen)}
+${puffGrad("na-o", oxygen)}`,
     elements: `<rect width="${W}" height="${H}" fill="url(#na-sky)"/>`,
   });
 
@@ -398,18 +479,29 @@ ${puffGrad("na-e", nebula)}`,
       band.push(puff(rampRef(e.warm, alt), l, b, r * lv.el, r, rot, op));
     }
   }
-  // The emission knot: a small, faint tinted nebula just off the core.
+  // Emission patches: five tiny tinted nebulae strung along the bright side of
+  // the rift, each a handful of soft puffs of unequal size — one of them with
+  // an oxygen-coloured heart. Small enough to be found, not seen first.
   const kRng = key("knot");
-  const kl = 5.5 + kRng() * 3;
-  const kb = b0(kl) - 1.2 - kRng();
-  for (let i = 0; i < 6; i++) {
-    const l = kl + gauss(kRng) * 0.5;
-    const b = kb + gauss(kRng) * 0.35;
-    const alt = sky(galDir(l, b)).alt;
-    band.push(
-      puff("na-e", l, b, 0.7 + 0.5 * kRng(), 0.5 + 0.4 * kRng(), kRng() * 3, 0.16 * tAir(alt))
-    );
-  }
+  const patches: Array<[number, number, number, number, string]> = [
+    // l, offset from the centre line, radius (deg), strength, gradient
+    [6.2, -1.5, 0.62, 0.2, "na-h"],
+    [7.6, -0.7, 0.3, 0.16, "na-o"],
+    [15.2, -0.9, 0.42, 0.17, "na-h"],
+    [17.4, -1.4, 0.3, 0.13, "na-h"],
+    [41, 1.9, 0.6, 0.1, "na-h"],
+  ];
+  const glowPatches: string[] = [];
+  for (const [pl, pb, pr, pk, ref] of patches)
+    for (let i = 0; i < 7; i++) {
+      const l = pl + gauss(kRng) * 0.55 * pr;
+      const b = b0(pl) + pb + gauss(kRng) * 0.4 * pr;
+      const r = pr * (0.45 + 0.9 * kRng() ** 1.5);
+      const alt = sky(galDir(l, b)).alt;
+      glowPatches.push(
+        puff(ref, l, b, r * 1.25, r * 0.85, kRng() * 3, pk * (0.6 + 0.7 * kRng()) * tAir(alt))
+      );
+    }
   // One region-restricted blur over the whole puff stack (review 3D1-01).
   // Chromium dithers every radial gradient with a screen-aligned 2 px
   // checker; up to ~98 puffs overlap at the core, so the dither adds up
@@ -425,25 +517,44 @@ ${puffGrad("na-e", nebula)}`,
     elements: `<g id="na-band" filter="url(#na-soft)">${band.join("")}</g>`,
   });
 
-  // ── Unresolved star-dust: tiny dots ∝ emission, thinned by dust ────────────
+  // ── Unresolved starlight: tens of thousands of points ∝ emission ───────────
+  // This is what makes the band a crowd of stars instead of a mist: the point
+  // density follows the model's brightness (dust included), the brightness of
+  // each point a power law, its tint the stellar mix — warm in the bulge,
+  // mixed blue-white and amber along the disc.
+  const tints = [
+    keepLightness(mix(bandCool, c.variables, 0.35), 0.82, 0.95), // hot
+    starTint, // white
+    keepLightness(mix(core, c.types, 0.25), 0.82, 0.95), // cool giants
+  ];
+  const pickTint = (rng: () => number, warm: number) => {
+    const u = rng();
+    return u < 0.34 - 0.28 * warm ? 0 : u < 0.8 - 0.35 * warm ? 1 : 2;
+  };
   const sdRng = key("star-dust");
-  const dustDots: string[] = [];
-  for (let i = 0; i < 60000 && dustDots.length < 7000; i++) {
+  const crowd = new DotSheet(0.3 * px, 0.06);
+  for (let i = 0, placed = 0; i < 420000 && placed < 60000; i++) {
     const l = L_MIN + sdRng() * (L_MAX - L_MIN);
-    const b = b0(l) + gauss(sdRng) * sigma(l) * 1.1;
-    const e = emission(l, b);
+    const b = b0(l) + gauss(sdRng) * sigma(l) * 1.35;
     const roll = sdRng();
-    const m = sdRng();
-    if (roll > clamp01(e.I / 1.4)) continue;
+    const u = sdRng();
+    const tu = sdRng();
     const q = sky(galDir(l, b));
     if (q.x < 0 || q.x > W || q.y < 0 || q.y > horizonY) continue;
-    const a = (0.16 + 0.24 * m) * tAir(q.alt);
-    if (a < 0.03) continue;
-    dustDots.push(
-      `<circle cx="${n(q.x)}" cy="${n(q.y)}" r="${n((0.55 + 0.45 * m) * px * 1.15, 2)}" opacity="${n(a, 2)}"/>`
-    );
+    const e = emission(l, b);
+    // The conformal lens magnifies the high sky; more, fainter stars resolve
+    // there, so the crowd keeps its density per screen area.
+    const zoom = Math.min(4, 1 / Math.cos(Math.min(75, q.alt) * DEG) ** 2);
+    if (roll > clamp01(e.I / 2.1) ** 1.15 * zoom) continue;
+    const fl = Math.min(9, (1 - 0.995 * u) ** (-1 / 1.5)); // power-law flux, 1 … 9
+    const a = Math.min(0.62, 0.15 * fl ** 0.75) * tAir(q.alt);
+    if (a < 0.04) continue;
+    placed++;
+    crowd.add(q.x, q.y, 0.68 * fl ** 0.22 * px, tints[pickTint(() => tu, e.warm)], a);
   }
-  layers.push({ elements: `<g fill="${starTint}">${dustDots.join("")}</g>` });
+  layers.push({
+    elements: `<g id="na-crowd" fill="none" stroke-linecap="round">${crowd}</g>`,
+  });
 
   // ── Dust on top: sky-coloured puffs where a lane crosses band light ────────
   // A dust puff takes the colour of the sky at its altitude, so it only ever
@@ -455,7 +566,8 @@ ${puffGrad("na-e", nebula)}`,
     return i;
   };
   const dustDefs = dustBins.map((a, i) => {
-    const col = mix(skyAt(a), night, 0.25);
+    // A trace of the band's own warm light: foreground dust is lit, not void.
+    const col = mix(mix(skyAt(a), night, 0.2), core, 0.035);
     return `<radialGradient id="na-d${i}g">
   <stop offset="0" stop-color="${col}"/>
   <stop offset=".3" stop-color="${col}" stop-opacity=".7"/>
@@ -464,89 +576,105 @@ ${puffGrad("na-e", nebula)}`,
 </radialGradient>
 <circle id="na-d${i}" r="1" fill="url(#na-d${i}g)"/>`;
   });
-  const dkRng = key("dust-puffs");
+  // Three puff scales: a soft body, then ever finer shreds that carry the
+  // frayed edge. Small puffs are accepted only where the field is dense, so
+  // they sharpen the lanes instead of speckling the band.
   const dark: string[] = [];
-  for (let i = 0; i < 50000 && dark.length < 4200; i++) {
-    const l = L_MIN + dkRng() * (L_MAX - L_MIN);
-    const b = b0(l) + gauss(dkRng) * sigma(l) * 0.9;
-    const d = dustAt(l, b);
-    const roll = dkRng();
-    const size = 0.25 + 0.45 * dkRng();
-    // Dust filaments lie along the galactic plane: elongated along l, tilted a little.
-    const rot = (dkRng() - 0.5) * 0.5;
-    if (roll > d) continue;
-    const behind = clamp01(emission(l, b).raw / 1.6);
-    const alt = sky(galDir(l, b)).alt;
-    const op = 0.36 * d * behind * (0.35 + 0.65 * tAir(alt));
-    if (op < 0.01) continue;
-    dark.push(puff(`na-d${dustRef(alt)}`, l, b, size * 2.3, size, rot, op));
+  const dustLevels = [
+    { tag: "body", tries: 6000, r: 0.8, op: 0.13, ex: 1.2 },
+    { tag: "shred", tries: 26000, r: 0.36, op: 0.19, ex: 1.5 },
+    { tag: "wisp", tries: 90000, r: 0.17, op: 0.24, ex: 1.8 },
+  ];
+  for (const lv of dustLevels) {
+    const dkRng = key(`dust-${lv.tag}`);
+    for (let i = 0; i < lv.tries; i++) {
+      const l = L_MIN + dkRng() * (L_MAX - L_MIN);
+      const b = b0(l) + gauss(dkRng) * sigma(l) * 1.05;
+      const roll = dkRng();
+      const size = lv.r * 0.6 * 2.6 ** dkRng();
+      const rot = (dkRng() - 0.5) * 2.2;
+      const q = sky(galDir(l, b));
+      if (q.x < -60 || q.x > W + 60 || q.y < -60 || q.y > horizonY + 20) continue;
+      const d = dustAt(l, b);
+      if (roll > d ** lv.ex) continue;
+      const behind = clamp01(emission(l, b).raw / 1.5);
+      const op = lv.op * (0.4 + 0.6 * d) * behind * (0.35 + 0.65 * tAir(q.alt));
+      if (op < 0.012) continue;
+      dark.push(puff(`na-d${dustRef(q.alt)}`, l, b, size * 1.45, size, rot, op));
+    }
   }
-  layers.push({ defs: dustDefs.join("\n"), elements: `<g id="na-dust">${dark.join("")}</g>` });
+  layers.push({
+    defs: dustDefs.join("\n"),
+    elements: `<g id="na-dust">${dark.join("")}</g><g id="na-hii">${glowPatches.join("")}</g>`,
+  });
 
   // ── Stars: uniform on the visible sphere cap, plus a share ∝ band emission ─
-  // Brightness follows a power law and the airmass of the star's own ray;
-  // dust thins the band stars it covers.
-  const tints = [starTint, mix(bandCool, c.variables, 0.3), mix(core, starTint, 0.5)].map(t =>
-    keepLightness(t, 0.8, 0.97)
-  );
+  // Fluxes follow N(>f) ∝ f^−1.25, the real sky's count law: thousands at the
+  // limit of sight, a few dozen clear ones, a handful that carry the sky.
+  // Flux sets opacity first and, once that saturates, the size of the image.
   const stRng = key("stars");
-  const dots: string[] = [];
+  const faint = new DotSheet(0.4 * px, 0.05);
+  const bright: string[] = [];
   const halos: string[] = [];
-  const emit = (q: { x: number; y: number; alt: number }, mag: number, dim: number) => {
+  const flux = (u: number) => Math.min(260, (1 - 0.9995 * u) ** (-1 / 1.25));
+  const emit = (q: { x: number; y: number; alt: number }, fl: number, ti: number, dim: number) => {
     if (q.x < 0 || q.x > W || q.y < 0 || q.y > horizonY + 2) return;
-    const a = (0.22 + 0.72 * mag) * tAir(q.alt) * dim;
-    if (a < 0.06) return;
-    const r = (0.7 + mag * 2.4) * px * 1.1;
-    if (mag > 0.6) {
-      dots.push(
-        `<circle cx="${n(q.x)}" cy="${n(q.y)}" r="${n(r * 1.7, 2)}" fill="url(#na-sc)" opacity="${n(a, 2)}"/>`
-      );
-      halos.push(
-        `<circle cx="${n(q.x)}" cy="${n(q.y)}" r="${n(r * 6)}" fill="url(#na-sh)" opacity="${n(a, 2)}"/>`
-      );
-    } else {
-      const tint = tints[Math.floor(stRng() * tints.length)];
-      dots.push(
-        `<circle cx="${n(q.x)}" cy="${n(q.y)}" r="${n(r, 2)}" fill="${tint}" opacity="${n(a, 2)}"/>`
-      );
+    const a = Math.min(0.96, 0.13 * fl ** 0.72) * tAir(q.alt) * dim;
+    if (a < 0.04) return;
+    const r = 0.78 * fl ** 0.27 * px;
+    if (fl < 14) {
+      faint.add(q.x, q.y, r, tints[ti], a);
+      return;
     }
+    bright.push(
+      `<circle cx="${n(q.x)}" cy="${n(q.y)}" r="${n(r * 1.75, 2)}" fill="url(#na-sc${ti})" opacity="${n(a, 2)}"/>`
+    );
+    if (fl > 24)
+      halos.push(
+        `<circle cx="${n(q.x)}" cy="${n(q.y)}" r="${n(r * 7)}" fill="url(#na-sh${ti})" opacity="${n(a * clamp01(0.35 + fl / 120), 2)}"/>`
+      );
   };
   // Field stars: density per steradian, so the count follows the solid angle.
   const sinTop = Math.sin(Math.min(85, altTop + 2) * DEG);
   const solid = (azMax - azMin) * sinTop;
-  const nField = Math.round(700 * solid);
+  const nField = Math.round(2700 * solid);
   for (let i = 0; i < nField; i++) {
     const az = azMin + stRng() * (azMax - azMin);
     const alt = Math.asin(stRng() * sinTop);
-    const mag = stRng() ** 4.2;
-    emit(sky(dirOf(az, alt)), mag, 1);
+    const fl = flux(stRng());
+    emit(sky(dirOf(az, alt)), fl, pickTint(stRng, 0.15), 1);
   }
   // Band stars: accepted ∝ emission, thinned by dust.
-  for (let i = 0, placed = 0; i < 12000 && placed < 1100; i++) {
+  for (let i = 0, placed = 0; i < 30000 && placed < 3600; i++) {
     const l = L_MIN + stRng() * (L_MAX - L_MIN);
-    const b = b0(l) + gauss(stRng) * sigma(l) * 0.9;
+    const b = b0(l) + gauss(stRng) * sigma(l) * 1.1;
     const e = emission(l, b);
     const roll = stRng();
-    const mag = stRng() ** 4.6;
+    const fl = Math.min(60, flux(stRng()));
+    const ti = pickTint(stRng, e.warm);
     if (roll > clamp01(e.raw / IMAX)) continue;
     placed++;
-    emit(sky(galDir(l, b)), mag, 0.25 + 0.75 * tDust(l, b));
+    emit(sky(galDir(l, b)), fl, ti, 0.25 + 0.75 * tDust(l, b));
   }
   layers.push({
-    defs: `<radialGradient id="na-sh">
-  <stop offset="0" stop-color="${tints[0]}" stop-opacity=".5"/>
-  <stop offset=".06" stop-color="${tints[0]}" stop-opacity=".26"/>
-  <stop offset=".14" stop-color="${tints[0]}" stop-opacity=".1"/>
-  <stop offset=".3" stop-color="${tints[0]}" stop-opacity=".035"/>
-  <stop offset=".6" stop-color="${tints[0]}" stop-opacity=".008"/>
-  <stop offset="1" stop-color="${tints[0]}" stop-opacity="0"/>
+    defs: tints
+      .map(
+        (t, i) => `<radialGradient id="na-sh${i}">
+  <stop offset="0" stop-color="${t}" stop-opacity=".5"/>
+  <stop offset=".06" stop-color="${t}" stop-opacity=".26"/>
+  <stop offset=".14" stop-color="${t}" stop-opacity=".1"/>
+  <stop offset=".3" stop-color="${t}" stop-opacity=".035"/>
+  <stop offset=".6" stop-color="${t}" stop-opacity=".008"/>
+  <stop offset="1" stop-color="${t}" stop-opacity="0"/>
 </radialGradient>
-<radialGradient id="na-sc">
-  <stop offset="0" stop-color="${tints[0]}"/>
-  <stop offset=".45" stop-color="${tints[0]}" stop-opacity=".85"/>
-  <stop offset="1" stop-color="${tints[0]}" stop-opacity="0"/>
-</radialGradient>`,
-    elements: `<g id="na-st">${halos.join("")}${dots.join("")}</g>`,
+<radialGradient id="na-sc${i}">
+  <stop offset="0" stop-color="${mix(t, starTint, 0.6)}"/>
+  <stop offset=".45" stop-color="${t}" stop-opacity=".85"/>
+  <stop offset="1" stop-color="${t}" stop-opacity="0"/>
+</radialGradient>`
+      )
+      .join("\n"),
+    elements: `<g id="na-st"><g fill="none" stroke-linecap="round">${faint}</g>${halos.join("")}${bright.join("")}</g>`,
   });
 
   // ── The plain: one near-flat height field, swells near, a low ridge far ────
@@ -555,12 +683,19 @@ ${puffGrad("na-e", nebula)}`,
   const swellB = valueNoise2D(gRng, 64);
   const ridgeN = valueNoise2D(gRng, 64);
   const ridgeN2 = valueNoise2D(gRng, 64);
+  // The pond: a still ellipse on the plain, under the core (world x, z).
+  const pondC: [number, number] = [Math.tan(azC) * 24 + 1.2, 24];
+  const pondR: [number, number] = [6.6, 9];
   const height = (x: number, z: number) => {
     // The fine octave fades out with distance: beyond z ≈ 40 its wavelength is
     // shorter than a slice band and would alias into horizontal streaks.
+    // Level ground around the pond, or a swell would hide it at this eye height.
+    const u = Math.hypot((x - pondC[0]) / (pondR[0] * 1.6), (z - pondC[1]) / (pondR[1] * 1.9));
+    const level = smooth(0.8, 1.7, u);
     const near =
-      0.55 * swellA(x * 0.03 + 7, z * 0.03) +
-      0.12 * smooth(45, 15, z) * swellB(x * 0.11, z * 0.11 + 3);
+      level *
+      (0.55 * swellA(x * 0.03 + 7, z * 0.03) +
+        0.12 * smooth(45, 15, z) * swellB(x * 0.11, z * 0.11 + 3));
     // The far ridge rises over z 180–400: two or three broad, unequal hills
     // along x, never below a low base, so the sky never shows under it.
     const rise = smooth(170, 400, z);
@@ -587,6 +722,165 @@ ${puffGrad("na-e", nebula)}`,
     surface: lam => mix(groundShadow, groundLit, smooth(0.2, 0.29, lam)),
   });
   layers.push(terrain);
+
+  // ── The pond: the sky mirrored about the horizon line ──────────────────────
+  // For still water and a sky at infinity the mirror image is exact: a ray at
+  // altitude a below the horizon shows the sky at altitude a above it. The band
+  // puffs that fall into the pond's rows are therefore repeated upside down,
+  // dimmed by the water's reflectance, and clipped to the shoreline.
+  const pRng = key("pond");
+  const shoreN = fbm1D(pRng, 4);
+  const shore = Array.from({ length: 72 }, (_, i) => {
+    const th = (i / 72) * Math.PI * 2;
+    // Closed noise loop: sampled on a circle's worth of the wrapped lattice.
+    const s0 = Math.sin(th / 2) ** 0.5; // closes the noise loop at θ = 0
+    const rr = 1 + 0.42 * shoreN(i / 7) * s0;
+    const bay = 1 + 0.2 * Math.sin(th * 2 + 0.7) + 0.13 * Math.sin(th * 3 + 2.6);
+    return project(cam, [
+      pondC[0] + pondR[0] * rr * bay * Math.cos(th),
+      0,
+      pondC[1] + pondR[1] * (0.7 + 0.3 * rr) * Math.sin(th),
+    ]);
+  });
+  const shoreD = `${smoothPath([...shore, shore[0]])}Z`;
+  const pTop = Math.min(...shore.map(q => q.y));
+  const pBot = Math.max(...shore.map(q => q.y));
+  const flipY = (y: number) => 2 * horizonY - y;
+  const mirrorRng = key("mirror");
+  const mirrored: string[] = [];
+  for (const lv of levels.slice(0, 3)) {
+    for (let i = 0; i < lv.count; i++) {
+      const l = -30 + mirrorRng() * 60;
+      const b = b0(l) + gauss(mirrorRng) * sigma(l) * lv.spread * 0.6;
+      const roll = mirrorRng();
+      const size = 0.55 * 3.3 ** mirrorRng();
+      const q = sky(galDir(l, b));
+      const r = lv.r * size;
+      const rp = r * lv.el * DEG * f;
+      if (flipY(q.y) < pTop - rp || flipY(q.y) > pBot + rp) continue;
+      const e = emission(l, b);
+      if (roll > clamp01((lv.tag === "halo" ? e.raw : e.I) / IMAX) ** lv.ex) continue;
+      // Tiny ripples stretch the image along the line of sight (vertical).
+      const op = lv.op * tAir(q.alt);
+      if (op < 0.004) continue;
+      mirrored.push(
+        `<use href="#${rampRef(e.warm, q.alt)}" transform="matrix(${n(rp / lv.el)} 0 0 ${n((rp / lv.el) * 1.5)} ${n(q.x)} ${n(flipY(q.y))})" opacity="${n(op, 3)}"/>`
+      );
+    }
+  }
+  const mirrorStops = [0, 0.25, 0.5, 0.75, 1].map(t => {
+    const y = pTop + (pBot - pTop) * t;
+    // Reflectance falls as the view steepens toward the near shore.
+    return `<stop offset="${t}" stop-color="${mix(groundShadow, skyAt(altAtY(flipY(y))), 0.7 - 0.3 * t)}"/>`;
+  });
+  layers.push({
+    defs: `<linearGradient id="na-pw" x1="0" y1="${n(pTop)}" x2="0" y2="${n(pBot)}" gradientUnits="userSpaceOnUse">${mirrorStops.join("")}</linearGradient>
+<clipPath id="na-pc"><path d="${shoreD}"/></clipPath>
+<filter id="na-ps" filterUnits="userSpaceOnUse" x="0" y="${n(pTop - 40)}" width="${W}" height="${n(pBot - pTop + 80)}" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="${SOFT}"/></filter>`,
+    elements: `<path d="${shoreD}" fill="url(#na-pw)"/>
+<g clip-path="url(#na-pc)"><g filter="url(#na-ps)" opacity=".4">${mirrored.join("")}</g></g>`,
+  });
+
+  // ── Silhouettes: a broken tree line, one nearer group, reeds at the pond ───
+  // The only things on the plain with a known size; they give the sky its scale.
+  const treeInk = mix(groundShadow, groundHaze, 0.25);
+  const farInk = mix(groundShadow, groundHaze, 0.55);
+  const skylineY = (sx: number) => {
+    let y = horizonY;
+    for (let z = 170; z <= 400; z += 10)
+      y = Math.min(
+        y,
+        project(cam, [((sx - W / 2) * z) / f, height(((sx - W / 2) * z) / f, z), z]).y
+      );
+    return y;
+  };
+  const tRng = key("trees");
+  const standN = fbm1D(tRng, 3);
+  // The far woodland is one ragged canopy line, not single trees: at 330 units
+  // a crown is a few px wide, so stands merge and only their tops differ.
+  const canopyA = fbm1D(tRng, 4);
+  const canopyB = fbm1D(tRng, 2);
+  const canopy: string[] = [];
+  const step = 3.2 * px;
+  for (let sx = -10; sx <= W + 10; sx += step) {
+    // Stands come and go with slow noise; between them the ridge stays bare.
+    const az = (sx - W / 2) / f;
+    const stand = smooth(-0.12, 0.4, standN(az * 5 + 9));
+    const tops = 0.5 + 0.5 * canopyA(az * 46); // crowns of unequal height
+    const spire = Math.max(0, canopyB(az * 120)) ** 3; // a few stand out
+    const hT = (stand * (0.7 + 3.4 * tops ** 1.5 + 2.4 * spire) * f) / 330;
+    const y = skylineY(sx) + 1.5 - hT * (0.86 + 0.22 * tRng());
+    canopy.push(`${n(sx + (tRng() - 0.5) * step * 0.7)} ${n(y)}`);
+  }
+  const farTrees = `M${canopy.join("L")}L${W + 10} ${n(horizonY + 6)}L-10 ${n(horizonY + 6)}Z`;
+  // A nearer group of three trees, grown by branching: limbs taper and fork,
+  // foliage sits on the outer twigs only, so sky shows through the crowns.
+  const limbs = new DotSheet(1, 1);
+  const twigs = new Map<number, string[]>();
+  const grow = (x: number, y: number, ang: number, len: number, wid: number, depth: number) => {
+    const x1 = x + Math.cos(ang) * len;
+    const y1 = y - Math.sin(ang) * len;
+    const bend = (tRng() - 0.5) * len * 0.25;
+    const wq = Math.max(1, Math.round(wid * 2)) / 2;
+    const d = `M${n(x)} ${n(y)}Q${n((x + x1) / 2 + bend)} ${n((y + y1) / 2)} ${n(x1)} ${n(y1)}`;
+    const list = twigs.get(wq);
+    if (list) list.push(d);
+    else twigs.set(wq, [d]);
+    if (depth <= 3)
+      for (let k = 0; k < (depth === 3 ? 5 : 8); k++)
+        limbs.add(
+          x1 + gauss(tRng) * len * 0.55,
+          y1 + gauss(tRng) * len * 0.4,
+          len * (0.05 + 0.13 * tRng()),
+          treeInk,
+          1
+        );
+    if (depth === 0) return;
+    const kids = depth > 3 && tRng() < 0.4 ? 3 : 2;
+    for (let k = 0; k < kids; k++) {
+      const spread = (k / (kids - 1) - 0.5) * (0.72 + 0.35 * tRng());
+      // Branches turn back up toward the light.
+      const na = ang + spread + (Math.PI / 2 - ang) * 0.2 + (tRng() - 0.5) * 0.25;
+      grow(x1, y1, na, len * (0.68 + 0.16 * tRng()), wid * 0.64, depth - 1);
+    }
+  };
+  for (const [sxN, z, h] of [
+    [0.838, 88, 8.6],
+    [0.872, 97, 6.6],
+    [0.803, 108, 5.4],
+  ]) {
+    const x = ((sxN * W - W / 2) * z) / f;
+    const q = project(cam, [x, height(x, z), z]);
+    const hp = (f * h) / z;
+    grow(q.x, q.y + 2, Math.PI / 2 + (tRng() - 0.5) * 0.12, hp * 0.21, hp * 0.042, 6);
+  }
+  // Reeds and grass on the shoreline: tapered blades against the water.
+  const blades: string[] = [];
+  const reedN = fbm1D(tRng, 3);
+  for (let i = 0; i < 1700; i++) {
+    const u = tRng() * shore.length;
+    const a = shore[Math.floor(u)];
+    const b = shore[(Math.floor(u) + 1) % shore.length];
+    const k = u % 1;
+    const x = a.x + (b.x - a.x) * k;
+    const y = a.y + (b.y - a.y) * k;
+    if (tRng() > smooth(-0.35, 0.4, reedN(u / 5 + 3))) continue;
+    const z = (f * cam.eye) / (y - horizonY);
+    const h = (f * (0.05 + 0.36 * tRng() ** 4)) / z;
+    const lean = (tRng() - 0.5) * h * 0.5;
+    const w = Math.max(0.8, h * 0.035);
+    const x0 = x + gauss(tRng) * 4 * px;
+    blades.push(
+      `M${n(x0 - w)} ${n(y + 2)}Q${n(x0 + lean * 0.2)} ${n(y - h * 0.6)} ${n(x0 + lean)} ${n(y - h)}Q${n(x0 + lean * 0.3 + w)} ${n(y - h * 0.5)} ${n(x0 + w)} ${n(y + 2)}Z`
+    );
+  }
+  layers.push({
+    elements: `<path d="${farTrees}" fill="${farInk}"/>
+<g id="na-trees" fill="none" stroke-linecap="round"><g stroke="${treeInk}">${[...twigs]
+      .map(([w, d]) => `<path d="${d.join("")}" stroke-width="${w}"/>`)
+      .join("")}</g>${limbs}</g>
+<path d="${blades.join("")}" fill="${groundShadow}"/>`,
+  });
 
   // ── Grain: breaks banding in the very dark sky ───────────────────────────
   layers.push(grainBrick("na-grain", W, H, bandCool, 0.02));

@@ -102,7 +102,8 @@ function tokenizeJsonLine(line: string): Array<{ type: string; value: string }> 
 function tokenizeStructuredLine(line: string): Array<{ type: string; value: string }> {
   if (!line.length) return [{ type: "plain", value: "" }];
 
-  const COMMENT_PATTERN = "//.*$|/\\*.*\\*/";
+  // Shell files comment with "# ", which no hex colour starts with.
+  const COMMENT_PATTERN = "//.*$|/\\*.*\\*/|^\\s*#(?:\\s.*)?$";
   const VARIABLE_PATTERN = "(?:\\$|--)[a-zA-Z0-9_-]+";
   const KEY_PATTERN = '"(?:[^"\\\\]|\\\\.)*"\\s*:|\\b[a-zA-Z_][a-zA-Z0-9_-]*\\s*:';
   const FUNCTION_PATTERN = "\\b(?:oklch|rgb|rgba|hsl|hsla|var)\\s*\\(";

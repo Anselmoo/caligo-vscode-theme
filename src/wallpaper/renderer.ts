@@ -20,6 +20,7 @@ import { mergeBricks, toSvgDocument } from "./composer.js";
 import { MODE_COMPOSERS } from "./modes/index.js";
 import type {
   BrickParams,
+  ComposedWallpaper,
   Platform,
   TextVariant,
   WallpaperColors,
@@ -94,6 +95,23 @@ export interface RenderWallpaperOptions {
   spec: WallpaperSpec;
 }
 
+let lastScene: { key: string; scene: ComposedWallpaper } | undefined;
+
+/**
+ * Seed-mapped scene → mode overlay (the only place the mode is applied).
+ *
+ * A scene is a pure function of its params and takes seconds to compute, and the `-text` twin of
+ * a wallpaper (next in `buildAllSpecs`) uses the very same one, so the last scene is kept.
+ */
+function composeScene(params: BrickParams): ComposedWallpaper {
+  const key = JSON.stringify(params);
+  if (lastScene?.key !== key) {
+    const modeComposer = MODE_COMPOSERS[params.harmonyMode] ?? MODE_COMPOSERS.none;
+    lastScene = { key, scene: modeComposer(composeSeedWallpaper(params), params) };
+  }
+  return lastScene.scene;
+}
+
 /**
  * Renders a single wallpaper SVG string.
  * Call this function for each of the 300 spec combinations.
@@ -113,11 +131,7 @@ export function renderWallpaperSvg(options: RenderWallpaperOptions): string {
     platform,
   };
 
-  // Compose: seed-mapped scene → mode overlay (the only place the mode is applied)
-  const motifResult = composeSeedWallpaper(params);
-
-  const modeComposer = MODE_COMPOSERS[harmonyMode] ?? MODE_COMPOSERS.none;
-  const withMode = modeComposer(motifResult, params);
+  const withMode = composeScene(params);
 
   // Optionally inject text
   let finalComposed = withMode;

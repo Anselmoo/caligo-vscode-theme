@@ -13,7 +13,9 @@
  *   --mode=<mode> Only process the given harmonyMode (e.g. --mode=analogous)
  */
 
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
@@ -107,7 +109,10 @@ async function main() {
 
   // Generate all SVGs first (no browser needed)
   console.log("\n📄 Writing SVGs…");
-  for (const spec of specs) {
+  const seedIds = [...new Set(specs.map(s => s.seedId))];
+  const inParallel = seedIds.length > 1 && availableParallelism() > 1;
+  if (inParallel) await writeSvgsInParallel(seedIds);
+  for (const spec of inParallel ? [] : specs) {
     const palette = expandedSeeds.find(
       s => s.id === spec.seedId && s.harmonyMode === spec.harmonyMode
     )?.palette;
@@ -134,6 +139,37 @@ async function main() {
   }
 
   console.log("\n✅ Wallpaper generation complete.");
+}
+
+/**
+ * Scenes are CPU-bound (up to ~40 s each), so every seed gets its own process running this very
+ * script with `--svg-only --seed=<id>`, one per core at a time. Any failure fails the whole run.
+ */
+async function writeSvgsInParallel(seedIds: string[]) {
+  const queue = [...seedIds];
+  const runNext = async (): Promise<void> => {
+    const seedId = queue.shift();
+    if (!seedId) return;
+    const childArgs = [
+      ...process.execArgv,
+      fileURLToPath(import.meta.url),
+      "--svg-only",
+      `--seed=${seedId}`,
+    ];
+    if (FILTER_MODE) childArgs.push(`--mode=${FILTER_MODE}`);
+    await new Promise<void>((done, fail) => {
+      const child = spawn(process.execPath, childArgs, { stdio: ["ignore", "ignore", "inherit"] });
+      child.on("error", fail);
+      child.on("exit", code =>
+        code === 0 ? done() : fail(new Error(`SVG generation for ${seedId} exited with ${code}`))
+      );
+    });
+    console.log(`  ${seedId} done`);
+    await runNext();
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(availableParallelism(), queue.length) }, runNext)
+  );
 }
 
 async function rasteriseAll(specs: WallpaperSpec[]) {

@@ -110,6 +110,28 @@ Or from command line:
 code --install-extension AnselmHahn.caligo-vscode-theme
 ```
 
+## 🐚 Terminal: bash, zsh, fish
+
+Every theme also comes as a colour theme for your shell. Pick a theme on the [website](https://anselmoo.github.io/caligo-vscode-theme/#/themes) and export it, or fetch the file by name:
+
+```bash
+mkdir -p ~/.config/caligo
+curl -fsSL https://anselmoo.github.io/caligo-vscode-theme/shell/Caligo-DeepSable.zsh -o ~/.config/caligo/caligo.zsh
+```
+
+Then add `source ~/.config/caligo/caligo.zsh` to `~/.zshrc`. For the other shells, use the ending `.bash` with `~/.bashrc` or `.fish` with `~/.config/fish/config.fish`. The names are those of the files: `Caligo-` + palette + mode, e.g. `Caligo-AuroraNoirTriadic`; Balanced has no suffix.
+
+| | bash | zsh | fish |
+|---|:---:|:---:|:---:|
+| The terminal's 16 colours, background, cursor and selection | ✓ | ✓ | ✓ |
+| `ls`, `grep` and completion lists | ✓ | ✓ | ✓ |
+| Command line in the editor's syntax colours | – | ✓ ¹ | ✓ |
+| Small prompt with `CALIGO_PROMPT=1` | ✓ | ✓ | – |
+
+¹ with [zsh-syntax-highlighting](https://github.com/zsh-users/zsh-syntax-highlighting); zsh-autosuggestions is coloured too.
+
+Set `CALIGO_TERMINAL=0` before the `source` line to keep your terminal's own colours, or run `caligo_terminal_reset` to get them back. Inside VS Code the terminal already follows the editor theme, so the files leave it alone there.
+
 ## 🖼️ Theme Gallery
 
 <div align="center">

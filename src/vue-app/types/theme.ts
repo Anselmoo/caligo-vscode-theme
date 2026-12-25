@@ -13,4 +13,5 @@ export type {
   ThemeIndexEntry,
   ThemeOKLCH,
   ThemeSeed,
+  ThemeTerminalColors,
 } from "../../types/theme.js";

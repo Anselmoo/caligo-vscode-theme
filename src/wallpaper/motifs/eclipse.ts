@@ -11,39 +11,36 @@
  * lies left-behind the observer. Along each azimuth, the afterglow brightness is
  * a smooth decreasing function of the eye-to-edge distance, so the ring has
  * exactly one maximum, low and right of centre, and no stripes or hot points
- * along the ridge. The land is one height field (depth slices): a near swell
- * (z 6–20), a plain of shallow oblique swales (≈ 32° across the line of
- * sight, amplitude wandering) that the ring light rakes across, scattered low
- * hills, and a low, rounded far range (z 120–300) that stands as a hazed
- * silhouette against the glow. The plain and hills are band-limited by their
- * foreshortened height on screen (focal·λ·eye/z²), so no octave thin enough
- * to alias into horizontal streaks survives.
+ * along the ridge. The land is one height field: weathered hill country (a
+ * domain-warped ridged multifractal, lower toward the glow) in front of a low,
+ * rounded far range (z 230–600) that stands as a hazed silhouette. Octaves
+ * fade out where their cells get too thin on screen to survive the slabs.
  *
- * Camera: eye 2 m. Monitor horizon 0.80, focal 1.0·H; tablet 0.78, focal 1.0·H
- * (it sees the central 75 % of the monitor's field); mobile 0.82, focal
- * W/(2·0.8). The sky objects (corona, Venus) are at infinity and placed at
- * fixed screen positions per platform. The disc has the same size on every
+ * Camera: eye 9 m, on a rise. Monitor horizon 0.80, focal 1.0·H; tablet 0.78,
+ * focal 1.0·H (it sees the central 75 % of the monitor's field); mobile 0.82,
+ * focal W/(2·0.8). The sky objects (corona, Venus) are at infinity and placed
+ * at fixed screen positions per platform. The disc has the same size on every
  * platform: 0.105·min(W,H) across.
  *
- * Light: the land takes Lambert light from a low source (2° up) at the ring's
- * peak azimuth. Faces turned toward the glow take a faint warm lift (L ≤ 0.3);
- * everything else is near-black ink, with a trace of navy skylight on faces
- * turned up. The normal for this is taken over a footprint of ±4.5 % of the
- * distance (a coarser surface than the silhouette), so the raking light never
- * picks out detail a slice would extrude into a rule. The corona is emissive.
+ * Light: the land is lit by the whole 360° twilight ring, sampled over 24
+ * azimuths and weighted by its brightness there. Flanks turned toward the peak
+ * warm up (L ≤ 0.3), flanks turned away stay near-black ink with a trace of
+ * navy skylight, so every warm patch is the lit side of a real ridge. The
+ * corona is emissive: soft helmet cones, bundles of fine rays drawn together
+ * into streamers, and polar plumes that fan out, all fading radially.
  *
- * Rendering: depth slices with Douglas–Peucker gradient stops (tolerance
- * 1.2/255 sRGB, copied from graphite-flux) and ≤ 3 px of constant colour per
- * strip everywhere; scene3d's fixed OKLab stop step (0.02, ≈ 5/255 here) and
- * 14 px near strips were the "wood grain" of review 3D1-11.
+ * Rendering: depth slabs with Douglas–Peucker gradient stops (tolerance
+ * 1.6/255 sRGB, from graphite-flux) and ≤ 3 px of constant colour per strip;
+ * scene3d's fixed OKLab stop step (0.02, ≈ 5/255 here) and 14 px near strips
+ * were the "wood grain" of review 3D1-11.
  *
- * Atmosphere: aerial haze 1 − e^(−z/80), capped at 0.55, toward an air colour
+ * Atmosphere: aerial haze 1 − e^(−z/330), capped at 0.55, toward an air colour
  * that depends on the azimuth. Where the ring is bright the air is lit warm;
  * elsewhere it is navy. Haze is always darker than the afterglow behind it, so
  * the far range stays a backlit silhouette.
  *
- * Personal touch: a short chromosphere sliver and one small prominence at the
- * lower-west limb, both drawn behind the disc so the limb itself shapes them.
+ * Personal touch: a short chromosphere sliver with a few tiny Baily's beads and
+ * small prominences on the limb, all drawn behind the disc so the limb itself shapes them.
  */
 import { clampChroma, formatHex, oklch } from "culori";
 import { mergeBricks } from "../composer.js";
@@ -159,7 +156,7 @@ function umbraRing(c: [number, number], a: number, b: number, rot: number, scale
   return { at: (az: number) => Math.exp(-(edge(az) - nearest) / scale), peak };
 }
 
-// ─── Depth slices with error-bounded gradients (copied from graphite-flux) ────
+// ─── Depth slabs with error-bounded gradients (after graphite-flux) ──────────
 //
 // scene3d's terrainSlices emits a gradient stop only after the colour has
 // moved by a fixed OKLab step (0.02). On this near-black plain that step is
@@ -184,10 +181,8 @@ function rgbOf(c: string): V3 {
 
 function slicesDP(o: SliceOptions): { defs: string; elements: string } {
   const { cam } = o;
-  const L = norm3(o.light);
   const tol = o.tolerance ?? 1 / 255;
   const S = o.samples;
-  const eps = 0.02;
   const C = o.candidates;
   const zs: number[] = [];
   const prof: Array<{ xs: number[]; hs: number[]; pts: Array<{ x: number; y: number }> }> = [];
@@ -213,63 +208,68 @@ function slicesDP(o: SliceOptions): { defs: string; elements: string } {
   for (let i = C - 1; i >= 0; i--)
     env[i] = env[i + 1].map((e, k) => Math.min(e, prof[i + 1].pts[k].y));
 
-  // Greedy selection. colTop[k] is the highest outline among the candidates
-  // from the last kept slice up to j − 1; the band a skipped stretch would
-  // leave is the distance from there down to what covers it (slice j or
-  // anything nearer). Hidden columns give a band ≤ 0 by construction.
+  // Greedy selection. A slab runs from one kept candidate to the next; it is
+  // drawn with the highest outline of all candidates in it (`tops`), and each
+  // column takes its colour where that outline is reached. A single profile
+  // per slab would cut receding ridges into scallops.
   const kept: number[] = [0];
+  const tops: Int32Array[] = [];
   let cur = 0;
-  const colTop = new Array(S + 1);
   while (cur < C) {
     const maxBand = typeof o.maxBand === "number" ? o.maxBand : o.maxBand(zs[cur]);
-    for (let k = 0; k <= S; k++) colTop[k] = prof[cur].pts[k].y;
+    const top = new Int32Array(S + 1).fill(cur);
     let next = cur + 1;
     for (let j = cur + 1; j <= C; j++) {
       let band = 0;
       for (let k = 0; k <= S; k++) {
         const cover = Math.min(prof[j].pts[k].y, env[j][k]);
-        band = Math.max(band, cover - colTop[k]);
+        band = Math.max(band, cover - prof[top[k]].pts[k].y);
       }
       if (band > maxBand) break;
       next = j;
-      for (let k = 0; k <= S; k++) colTop[k] = Math.min(colTop[k], prof[j].pts[k].y);
+      for (let k = 0; k <= S; k++) if (prof[j].pts[k].y < prof[top[k]].pts[k].y) top[k] = j;
     }
+    // Candidate `next` opens the next slab, so it does not count in this one.
+    for (let k = 0; k <= S; k++) {
+      if (top[k] !== next) continue;
+      top[k] = cur;
+      for (let j = cur + 1; j < next; j++) if (prof[j].pts[k].y < prof[top[k]].pts[k].y) top[k] = j;
+    }
+    tops.push(top);
     kept.push(next);
     cur = next;
   }
+  tops.push(new Int32Array(S + 1).fill(C));
 
   const defs: string[] = [];
   const els: string[] = [];
-  kept.forEach((ci, idx) => {
-    const z = zs[ci];
-    const { xs, hs, pts } = prof[ci];
+  kept.forEach((_, idx) => {
+    const top = Array.from(tops[idx]);
+    const xs = top.map((t, k) => prof[t].xs[k]);
+    const hs = top.map((t, k) => prof[t].hs[k]);
+    const pts = top.map((t, k) => prof[t].pts[k]);
     const nearer = idx + 1 < kept.length ? kept[idx + 1] : -1;
-    const front = nearer < 0 ? new Array(S + 1).fill(cam.H) : env[ci];
+    const front = nearer < 0 ? new Array(S + 1).fill(cam.H) : env[nearer - 1];
     const visible = pts.map((q, k) => q.y < front[k] + 1);
     if (!visible.some(Boolean)) return;
-    const hz = Math.min(o.atm.max ?? 0.85, 1 - Math.exp(-z / o.atm.visibility));
-    const colour = (k: number) => {
-      const x = xs[k];
-      const dx = (o.height(x + eps * z, z) - o.height(x - eps * z, z)) / (2 * eps * z);
-      const dz = (o.height(x, z + eps * z) - o.height(x, z - eps * z)) / (2 * eps * z);
-      const nrm = norm3([-dx, 1, -dz]);
-      const lam = Math.max(0, nrm[0] * L[0] + nrm[1] * L[1] + nrm[2] * L[2]);
-      return mix(o.surface(lam, x, z, hs[k], nrm), o.atm.haze, hz);
-    };
-    // Outline: visible samples and their neighbours; inside hidden runs every
-    // 4th sample, pushed below what covers it so no chord rises into view.
-    const keep = pts.map(
-      (_, k) => visible[k] || visible[k - 1] || visible[k + 1] || k % 4 === 0 || k === S
-    );
-    const ks = pts.map((_, k) => k).filter(k => keep[k]);
-    const outline = ks.map((k, i) => {
-      if (visible[k] || visible[k - 1] || visible[k + 1]) return pts[k];
-      const from = ks[Math.max(0, i - 1)];
-      const to = ks[Math.min(ks.length - 1, i + 1)];
-      let low = pts[k].y;
-      for (let j = from; j <= to; j++) low = Math.max(low, Math.min(front[j], cam.H) + 1);
-      return { x: pts[k].x, y: low };
-    });
+    const colour = (k: number) => o.surface(0, xs[k], zs[top[k]], hs[k], [0, 1, 0]);
+    // Outline: one closed piece per visible run, reaching a little below what
+    // covers it. A hidden neighbour ends on the surface that covers it, so
+    // the chords of neighbouring slabs meet and leave no notch in a crest.
+    const near = (k: number) => visible[k] || visible[k - 1] || visible[k + 1];
+    let shape = "";
+    for (let k = 0; k <= S; k++) {
+      if (!near(k)) continue;
+      const run: Pt[] = [];
+      let low = 0;
+      for (; k <= S && near(k); k++) {
+        run.push({ x: pts[k].x, y: Math.min(pts[k].y, front[k]) });
+        low = Math.max(low, pts[k].y, front[k]);
+      }
+      if (run.length < 2) continue;
+      const base = Math.round(Math.min(cam.H, low + cam.H * 0.02));
+      shape += `${relPath(run)}V${base}H${Math.round(run[0].x)}Z`;
+    }
     // Gradient stops: Douglas–Peucker on the colour curve of the visible
     // samples, in sRGB (how SVG interpolates). A stop is kept only where
     // straight interpolation would miss the true colour by more than `tol`
@@ -323,7 +323,7 @@ function slicesDP(o: SliceOptions): { defs: string; elements: string } {
       );
       fill = `url(#${id})`;
     }
-    els.push(`<path d="${relPath(outline)}V${cam.H}H${Math.round(x0)}Z" fill="${fill}"/>`);
+    els.push(`<path d="${shape}" fill="${fill}"/>`);
   });
   return { defs: defs.join("\n"), elements: `<g id="${o.id}">${els.join("")}</g>` };
 }
@@ -411,7 +411,7 @@ export function eclipseMotif(p: BrickParams): ComposedWallpaper {
     tablet: { horizon: 0.78, focal: 1.0 * H },
     mobile: { horizon: 0.82, focal: W / (2 * 0.8) },
   }[platform];
-  const cam: Camera = { W, H, horizon: camSpec.horizon, eye: 2, focal: camSpec.focal };
+  const cam: Camera = { W, H, horizon: camSpec.horizon, eye: 9, focal: camSpec.focal };
   const hY = cam.horizon * H;
   /** Azimuth (radians) of screen column x. */
   const azOf = (x: number) => Math.atan((x - W * 0.5) / cam.focal);
@@ -561,8 +561,8 @@ ${innerStops}
 <filter id="ea-soft" filterUnits="userSpaceOnUse" x="${n(cx - R * 8)}" y="${n(cy - R * 8)}" width="${n(R * 16)}" height="${n(R * 16)}">
   <feGaussianBlur stdDeviation="${n(R * 0.07, 2)}"/>
 </filter>
-<filter id="ea-hair" filterUnits="userSpaceOnUse" x="${n(cx - R * 4)}" y="${n(cy - R * 4)}" width="${n(R * 8)}" height="${n(R * 8)}">
-  <feGaussianBlur stdDeviation="${n(R * 0.018, 2)}"/>
+<filter id="ea-hair" filterUnits="userSpaceOnUse" x="${n(cx - R * 6)}" y="${n(cy - R * 6)}" width="${n(R * 12)}" height="${n(R * 12)}">
+  <feGaussianBlur stdDeviation="${n(R * 0.012, 2)}"/>
 </filter>`;
 
   // Helmet streamers: a broad bulb over the limb pinching into a long stalk.
@@ -571,16 +571,18 @@ ${innerStops}
   const helmets: string[] = [];
   const helmetSpecs: Array<[number, number, number, number]> = [
     // angle offset from the equator (deg), length (R), cone half-angle (deg), opacity
-    [3, 3.4, 10, 0.26], // equatorial wings are the longest (solar minimum)
-    [-9, 2.3, 8, 0.17],
-    [15, 2.0, 7, 0.15],
-    [180 - 5, 3.0, 11, 0.24],
-    [180 + 10, 2.4, 8, 0.17],
-    [180 - 18, 1.9, 7, 0.14],
-    [90 - 5, 1.45, 6, 0.1], // short polar brushes
-    [90 + 14, 1.25, 6, 0.08],
-    [-90 + 3, 1.45, 6, 0.1],
-    [-90 - 13, 1.25, 6, 0.08],
+    [3, 3.6, 13, 0.3], // equatorial wings are the longest (solar minimum)
+    [-11, 2.3, 10, 0.2],
+    [21, 2.3, 11, 0.2],
+    [40, 1.6, 8, 0.13],
+    [180 - 5, 3.2, 14, 0.28],
+    [180 + 10, 2.5, 10, 0.2],
+    [180 - 24, 2.0, 10, 0.17],
+    [180 + 32, 1.7, 9, 0.14],
+    [90 - 5, 1.45, 9, 0.1], // short polar brushes
+    [90 + 14, 1.25, 8, 0.08],
+    [-90 + 3, 1.45, 9, 0.1],
+    [-90 - 13, 1.25, 8, 0.08],
   ];
   for (const [off, len, half, op] of helmetSpecs) {
     const a = eq + ((off + (hs() - 0.5) * 4) * Math.PI) / 180;
@@ -611,59 +613,87 @@ ${innerStops}
     );
   }
 
-  // Fine filaments: thin tapered rays everywhere, densest in the streamer
-  // belts, sparse at the poles where plumes take over. Unblurred.
+  // Fine structure: thin tapered rays that follow the field lines. `pull`
+  // bends a ray sideways as it leaves the limb (in radii, reached far out):
+  // inward to a streamer's axis, outward from a pole.
   const fr = rngFrom(`${key}-filaments`);
-  const lenNoise = fbm1D(fr, 3);
+  const lenNoise = fbm1D(fr, 4);
+  const opNoise = fbm1D(fr, 4);
   const filaments: string[] = [];
-  const lens = (
-    a: number,
-    base: number,
-    length: number,
-    spread: number,
-    grad: string,
-    op: number
-  ) => {
+  const ray = (a: number, base: number, length: number, pull: number, op: number) => {
     const uT = R + length;
-    const us = [0.8, 1.0, 1 + (length / R) * 0.35, 1 + (length / R) * 0.7].map(f => f * R);
-    us.push(uT);
-    const w = (u: number) => base * Math.max(0, 1 - Math.max(0, u - R) / length) ** 0.8;
-    // Super-radial fanning: away from the pole the field line bends outward.
-    const curl = (fr() - 0.5) * 0.25;
-    const bend = (u: number) =>
-      (spread * Math.max(0, u - R) ** 2) / length +
-      (curl * Math.max(0, u - R) ** 2) / (length * 1.5);
+    const us = [0.8, 1, 1 + (0.18 * length) / R, 1 + (0.45 * length) / R, 1 + (0.75 * length) / R]
+      .map(f => f * R)
+      .concat(uT);
+    const w = (u: number) => {
+      const t = Math.max(0, u - R) / length;
+      return Math.max(0.12, base * (1 + 0.8 * t) * (1 - t) ** 0.7);
+    };
+    const curl = (fr() - 0.5) * 0.05 * length;
+    const bend = (u: number) => {
+      const q = Math.max(0, u - R) / R;
+      return pull * R * (1 - Math.exp(-0.9 * q)) + curl * (Math.max(0, u - R) / length) ** 2;
+    };
+    const grad = length > 2 * R ? "ea-fl" : length > 0.9 * R ? "ea-fm" : "ea-fs";
     filaments.push(
       `<path d="${streamerPath(cx, cy, a, us, w, bend)}" fill="url(#${grad})" opacity="${n(op, 2)}"/>`
     );
   };
-  for (let k = 0; k < 40; k++) {
-    const a = eq + fr() * Math.PI * 2;
-    const lat = Math.abs(Math.sin(a - eq)); // 0 equator … 1 pole
-    if (lat > 0.55) continue;
-    const belt = 1 - lat;
-    const length =
-      R * (0.5 + 1.2 * belt ** 2 * (0.6 + 0.4 * lenNoise(k * 0.37))) * (0.6 + 0.5 * fr());
-    lens(
+  // Streamers: bundles of rays, wide over the limb, drawn together into a
+  // stalk. Unequal in length, width and spacing, crowded toward the equator.
+  const bundles: Array<[number, number, number, number]> = [
+    // offset from the equator (deg), half-width (deg), length (R), rays
+    [3, 15, 4.3, 34],
+    [-11, 10, 2.5, 20],
+    [21, 12, 2.7, 22],
+    [40, 8, 1.6, 14],
+    [-30, 9, 1.7, 14],
+    [175, 16, 3.7, 34],
+    [190, 9, 2.9, 20],
+    [156, 11, 2.2, 20],
+    [212, 10, 1.9, 16],
+    [136, 7, 1.3, 11],
+  ];
+  for (const [off, half, len, count] of bundles) {
+    for (let k = 0; k < count; k++) {
+      const v = (fr() + fr() + fr()) / 1.5 - 1; // −1 … 1, denser on the axis
+      const a = eq + ((off + v * half) * Math.PI) / 180;
+      const length = R * len * (1 - 0.6 * Math.abs(v)) * (0.35 + 0.65 * fr() ** 0.8);
+      const pull = -v * Math.sin((half * Math.PI) / 180) * 1.15;
+      ray(a, R * (0.01 + 0.022 * fr() ** 1.5), length, pull, 0.05 + 0.1 * fr() ** 1.5);
+    }
+  }
+  // Between them: short faint rays all round, whose length and brightness
+  // vary slowly with the angle, so the ring never looks combed.
+  for (let k = 0; k < 230; k++) {
+    const t = fr();
+    const a = eq + t * Math.PI * 2;
+    const belt = 1 - Math.abs(Math.sin(a - eq));
+    const length = R * (0.22 + 0.75 * belt) * (0.7 + 0.6 * lenNoise(t * 23)) * (0.5 + 0.8 * fr());
+    ray(
       a,
-      R * (0.014 + 0.02 * fr()),
-      length,
-      0,
-      belt > 0.75 ? "ea-fm" : "ea-fs",
-      0.07 + 0.1 * fr()
+      R * (0.007 + 0.016 * fr() ** 1.5),
+      Math.max(0.12 * R, length),
+      (fr() - 0.5) * 0.12,
+      Math.max(0.03, 0.075 * (1 + 0.8 * opNoise(t * 31)) * (0.6 + 0.8 * fr()))
     );
   }
-  // Polar plumes: short, fine, fanning away from each pole like dipole lines.
+  // Polar plumes: fine, separate, fanning out like the lines of a dipole.
   for (const pole of [-1, 1]) {
-    const pa = eq + (pole * Math.PI) / 2;
-    for (let k = 0; k < 24; k++) {
-      const off = (fr() * 2 - 1) * 0.62; // ±35°
-      const a = pa + off;
+    for (let k = 0; k < 46; k++) {
+      const off = (fr() * 2 - 1) * 0.68; // ±39°
       const length =
         R *
-        (0.28 + 0.55 * fr() * (1 - Math.abs(off) * 0.6)) *
-        (0.8 + 0.4 * (0.5 + 0.5 * lenNoise(10 + k)));
-      lens(a, R * (0.012 + 0.016 * fr()), length, off * 0.45, "ea-fs", 0.08 + 0.12 * fr());
+        (0.4 + 0.95 * fr() ** 1.3) *
+        (1 - 0.45 * Math.abs(off)) *
+        (0.8 + 0.4 * lenNoise(40 + k));
+      ray(
+        eq + (pole * Math.PI) / 2 + off,
+        R * (0.006 + 0.012 * fr()),
+        length,
+        off * 0.5,
+        0.06 + 0.1 * fr() ** 1.6
+      );
     }
   }
 
@@ -703,6 +733,38 @@ ${innerStops}
       at(R * 1.068, R * 0.014),
       at(R * 1.07, -R * 0.012),
     ]);
+    // Two smaller prominences elsewhere on the limb: a low arch and a spike.
+    const small = [
+      { a: eq - (62 * Math.PI) / 180, h: 0.026, w: 0.024, lean: 0.01 },
+      { a: eq + (204 * Math.PI) / 180, h: 0.018, w: 0.034, lean: -0.012 },
+    ].map(q => {
+      const [c1, s1] = [Math.cos(q.a), Math.sin(q.a)];
+      const pt = (du: number, v: number): Pt => ({
+        x: cx + R * ((1 + du) * c1 - v * s1),
+        y: cy + R * ((1 + du) * s1 + v * c1),
+      });
+      return `${smoothPath([
+        pt(-0.03, -q.w),
+        pt(q.h * 0.45, -q.w * 0.55 + q.lean * 0.4),
+        pt(q.h, q.lean),
+        pt(q.h * 0.5, q.w * 0.6 + q.lean * 0.4),
+        pt(-0.03, q.w),
+      ])}Z`;
+    });
+    // Baily's beads: the first sunlight through valleys on the Moon's limb.
+    // Tiny, uneven, half hidden by the disc that is painted over them.
+    const beads = [
+      [2.5, 0.017, 1],
+      [6.2, 0.011, 0.8],
+      [8.4, 0.007, 0.6],
+      [-3.4, 0.008, 0.55],
+    ]
+      .map(([deg, size, op]) => {
+        const b = la + (deg * Math.PI) / 180;
+        const [x, y] = [cx + R * 1.002 * Math.cos(b), cy + R * 1.002 * Math.sin(b)];
+        return `<circle cx="${n(x, 2)}" cy="${n(y, 2)}" r="${n(R * size * 5, 2)}" fill="url(#ea-bead)" opacity="${op}"/>`;
+      })
+      .join("");
     const bx = cx + R * ca;
     const by = cy + R * sa;
     layers.push({
@@ -716,6 +778,13 @@ ${innerStops}
   <stop offset="0.6" stop-color="${halpha}" stop-opacity="0.85"/>
   <stop offset="1" stop-color="${halpha}" stop-opacity="0.45"/>
 </radialGradient>
+<radialGradient id="ea-bead">
+  <stop offset="0" stop-color="${corona}"/>
+  <stop offset="0.2" stop-color="${corona}" stop-opacity="0.9"/>
+  <stop offset="0.34" stop-color="${corona}" stop-opacity="0.28"/>
+  <stop offset="0.6" stop-color="${corona}" stop-opacity="0.07"/>
+  <stop offset="1" stop-color="${corona}" stop-opacity="0"/>
+</radialGradient>
 <radialGradient id="ea-disc" cx="${n(cx - R * 0.2)}" cy="${n(cy - R * 0.15)}" r="${n(R * 1.2)}" gradientUnits="userSpaceOnUse">
   <stop offset="0" stop-color="${discCentre}"/>
   <stop offset="1" stop-color="${disc}"/>
@@ -723,97 +792,78 @@ ${innerStops}
       elements: `<circle cx="${n(cx + off * Math.cos(la), 2)}" cy="${n(cy + off * Math.sin(la), 2)}" r="${n(R, 2)}" fill="url(#ea-chromo)"/>
 <path d="${tongue}Z" fill="url(#ea-prom)"/>
 <path d="${wisp}Z" fill="url(#ea-prom)" opacity="0.45"/>
+<path d="${small.join("")}" fill="${halpha}" opacity="0.7"/>
+${beads}
 <circle cx="${n(cx)}" cy="${n(cy)}" r="${n(R, 2)}" fill="url(#ea-disc)"/>`,
     });
   }
 
   // ── Land: one height field through the camera ─────────────────────────────
   const landKey = (part: string) => rngFrom(`${key}-land-${part}`);
-  const nPlain = [0, 1, 2, 3, 4].map(i => valueNoise2D(landKey(`plain${i}`), 64));
+  const nHill = [0, 1, 2, 3, 4, 5].map(i => valueNoise2D(landKey(`hill${i}`), 64));
   const nRange = [0, 1, 2, 3, 4].map(i => valueNoise2D(landKey(`range${i}`), 64));
-  const nSwell = valueNoise2D(landKey("swell"), 64);
-  const nMid = [0, 1, 2, 3].map(i => valueNoise2D(landKey(`mid${i}`), 64));
-  const nAmp = valueNoise2D(landKey("amp"), 64);
+  const nWarp = [0, 1].map(i => valueNoise2D(landKey(`warp${i}`), 64));
   /**
-   * Fractal noise whose octaves fade out once they are too small on screen at
-   * distance z. The ground is seen at a grazing angle (eye 2 m), so a bump of
-   * length λ is focal·λ/z wide but only focal·λ·eye/z² tall: on the plain
-   * (`ground`) the limit uses that full foreshortening, so no octave thinner
-   * than ~20–48 px (at 2160 high) survives to alias against the depth slices as stacked
-   * horizontal streaks (review 3D1-11); the low mid-distance hills use it as
-   * well. The far range (`ground` false) keeps the milder limit, so the
-   * skyline keeps its detail.
-   * (u, v) is where the noise is sampled; z only sets the limit.
+   * How much of an octave survives at distance z: its cell must still be
+   * ~14–30 px tall on screen, counting the grazing view of flat ground
+   * (eye/z) and the slopes that face the viewer. Finer octaves would alias
+   * against the depth slabs as stacked horizontal lines.
    */
-  const bandLimited = (
-    layersN: Array<(x: number, z: number) => number>,
-    u: number,
-    v: number,
-    z: number,
-    base: number,
-    ground = false
-  ) => {
+  const keepOctave = (cell: number, z: number) =>
+    smooth(8, 20, ((cam.focal * cell) / z) * Math.min(1, cam.eye / z + 0.16));
+  /**
+   * Weathered hill country: a ridged multifractal (0 … ~1), domain-warped so
+   * the ridges branch and wander. Each octave is weighted by the one before,
+   * so crests carry detail and hollows stay smooth.
+   */
+  const hills = (x: number, z: number) => {
+    const wx = x + 16 * nWarp[0](x / 90, z / 90);
+    const wz = z + 16 * nWarp[1](x / 90, z / 90);
     let sum = 0;
-    let amp = 1;
-    let norm = 0;
-    let f = base;
-    const fore = ground ? Math.min(1, cam.eye / z) : Math.min(1, Math.sqrt((3 * cam.eye) / z));
-    for (const nz of layersN) {
-      const px = (cam.focal / (f * z)) * fore;
-      const w = ground ? smooth(20, 48, px) : smooth(30, 64, px);
-      if (w > 0) sum += amp * w * nz(u * f, v * f);
-      norm += amp;
-      amp *= 0.5;
-      f *= 2.03;
+    let amp = 0.55;
+    let weight = 1;
+    let cell = 62;
+    for (const f of nHill) {
+      const keep = keepOctave(cell, z);
+      if (keep <= 0) break;
+      let v = 1 - Math.abs(f(wx / cell, wz / cell));
+      v = v * (v * weight);
+      weight = Math.min(1, v * 1.7);
+      sum += v * amp * keep;
+      cell /= 2.07;
+      amp *= 0.47;
     }
-    return sum / norm;
+    return sum;
   };
-  // The plain's swales run obliquely, ~32° across the line of sight and twice
-  // as long as they are wide, so their lit backs project as slanted, tapered
-  // lenses converging toward their own vanishing point, never as rules
-  // parallel to the horizon. Their amplitude wanders at a broad scale.
-  const OB = (32 * Math.PI) / 180;
-  const obC = Math.cos(OB);
-  const obS = Math.sin(OB);
-  // The far range: low, rounded hills, heavier on the left (where the ring is
-  // dim) and opening into broad, low saddles toward the bright right.
+  // The far range: low hills, heavier on the left (where the ring is dim) and
+  // opening into broad, low saddles toward the bright right.
   const rangeMass = (x: number, z: number) => {
     const az = Math.atan2(x, z);
-    return 0.65 + 0.55 * smooth(0.3, -0.6, az) - 0.25 * Math.exp(-(((az - 0.5) / 0.22) ** 2));
+    return 0.65 + 0.55 * smooth(0.3, -0.6, az) - 0.3 * Math.exp(-(((az - 0.5) / 0.24) ** 2));
+  };
+  const rangeShape = (x: number, z: number) => {
+    let sum = 0;
+    let amp = 0.62;
+    let cell = 150;
+    let weight = 1;
+    for (const f of nRange) {
+      const keep = smooth(9, 24, ((cam.focal * cell) / z) * 0.35);
+      if (keep <= 0) break;
+      const v = (0.5 + 0.5 * f(x / cell, z / cell)) * weight;
+      sum += v * amp * keep;
+      weight = Math.min(1, 0.35 + v);
+      cell /= 2.1;
+      amp *= 0.42;
+    }
+    return sum;
   };
   const height = (x: number, z: number) => {
-    // Plain: broad oblique swales plus finer undulation, band-limited by
-    // their foreshortened height on screen.
-    const pu = x * obC + z * obS;
-    const pv = (-x * obS + z * obC) * 0.5;
-    const plainAmp = 0.5 * (0.72 + 0.28 * nAmp(x * 0.035, z * 0.035));
-    let h = plainAmp * bandLimited(nPlain, pu, pv, z, 1 / 26, true) + 0.05;
-    // Scattered low hills in the middle distance (z 35–95): only the tops of
-    // the noise rise, so they stand apart instead of forming a stripe.
-    const mz = smooth(28, 45, z) * smooth(105, 80, z);
-    // Their low crests are seen nearly edge-on too, so they take the ground
-    // limit: fine octaves stacked thin dark crest lines across the plain.
-    if (mz > 0) h += mz * 4.5 * Math.max(0, bandLimited(nMid, x, z, z, 1 / 40, true) - 0.05) ** 1.4;
-    // Near swell (z 6–20): a chain of low hummocks on the left, the dark and
-    // calm ground under the text, dying out before the centre so the lit
-    // plain runs down to the frame toward the ring's peak. Its crest wanders
-    // in distance and height, so the light caught on its back slope breaks
-    // into tapered pieces instead of one ruled line.
-    const swellAmp =
-      smooth(5, -3, x) *
-      ((0.75 + 0.45 * smooth(-2, -12, x)) * (0.75 + 0.45 * nSwell(x * 0.09, 0.5)) +
-        0.15 * nSwell(x * 0.3, 7.5));
-    const swellZ = 11.5 + 3.5 * nSwell(x * 0.04, 3.7);
-    const swellW = 4.2 + 1.4 * nSwell(x * 0.05, 9.1);
-    h += Math.max(0, swellAmp) * Math.exp(-(((z - swellZ) / swellW) ** 2));
-    // Far range from z ≈ 110: rounded hills, never alpine crests. The ridges
-    // grow toward the back, so the farthest slice stays the skyline in every
-    // column.
-    const rz = smooth(105, 175, z) * (0.55 + 0.45 * smooth(140, 300, z));
-    if (rz > 0) {
-      const shape = 0.5 + 0.5 * bandLimited(nRange, x, z * 0.6, z * 0.6, 1 / 70);
-      h += rz * rangeMass(x, z) * (2.5 + 20 * shape ** 1.6);
-    }
+    // Lower ground toward the ring's peak, so the view opens to the glow.
+    const az = Math.atan2(x, z);
+    const open = 1 - 0.35 * Math.exp(-(((az - 0.42) / 0.3) ** 2));
+    let h = 8.5 * open * (hills(x, z) - 0.3);
+    const rz = smooth(230, 420, z) * (0.6 + 0.4 * smooth(320, 600, z));
+    if (rz > 0) h = h * (1 - 0.6 * rz) + rz * rangeMass(x, z) * (4 + 30 * rangeShape(x, z) ** 1.4);
     return h;
   };
 
@@ -828,32 +878,41 @@ ${innerStops}
       const angle = (z: number) => (height(u * z, z) - cam.eye) / z;
       const far = angle(zf);
       let hidden = false;
-      for (let z = zf * 0.97; z > 15 && !hidden; z *= 0.97) hidden = angle(z) > far;
+      for (let z = zf * 0.97; z > 40 && !hidden; z *= 0.97) hidden = angle(z) > far;
       if (!hidden) seen++;
     }
     return seen / COLS;
   };
-  let zFar = 300;
-  while (zFar > 130 && skylineShare(zFar) < 0.2) zFar -= 15;
+  let zFar = 600;
+  while (zFar > 360 && skylineShare(zFar) < 0.2) zFar -= 30;
 
   // Haze per azimuth: the air is lit where the ring is bright.
-  const atmZ = { visibility: 80, max: 0.55 };
+  const atmZ = { visibility: 330, max: 0.55 };
   const airAt = (az: number) => mix(airNavy, airWarm, glowAt(az) ** 1.4);
-  // Light from a coarser surface than the silhouette (as mandarian's
-  // lightAt): a slice's colour is constant downward, so any change of n·L at
-  // the scale of a few samples would be extruded into thin horizontal rules
-  // under this 2° raking light. The normal is taken over a footprint of
-  // ±4.5 % of the distance (≥ 0.35 m), a low-pass on the shading only.
-  const Ln = norm3(L);
+  // Twilight comes from the whole horizon: a face receives the ring's light
+  // from every azimuth it is turned toward, each weighted by how bright the
+  // ring is there. The peak models the relief, the faint rest of the ring
+  // keeps the faces turned to the viewer from going flat black.
+  const RING_N = 24;
+  const ringLight = Array.from({ length: RING_N }, (_, i) => {
+    const az = (i / RING_N) * 2 * Math.PI - Math.PI;
+    const el = (3 * Math.PI) / 180;
+    return {
+      d: [Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)] as V3,
+      w: glowAt(az),
+    };
+  });
+  // Flat ground sees this much; everything is measured against it.
+  const flat = ringLight.reduce((a, q) => a + q.w * q.d[1], 0);
   const lightAt = (x: number, z: number) => {
-    const e = Math.max(0.35, 0.045 * z);
+    const e = Math.max(0.25, 0.01 * z);
     const dx = (height(x + e, z) - height(x - e, z)) / (2 * e);
     const dz = (height(x, z + e) - height(x, z - e)) / (2 * e);
     const nn = norm3([-dx, 1, -dz]);
-    return {
-      lam: Math.max(0, nn[0] * Ln[0] + nn[1] * Ln[1] + nn[2] * Ln[2]),
-      up: Math.max(0, nn[1]),
-    };
+    let ringSum = 0;
+    for (const q of ringLight)
+      ringSum += q.w * Math.max(0, nn[0] * q.d[0] + nn[1] * q.d[1] + nn[2] * q.d[2]);
+    return { ring: ringSum / flat, up: Math.max(0, nn[1]) };
   };
   const terrain = slicesDP({
     id: "ea-t",
@@ -863,23 +922,20 @@ ${innerStops}
     atm: { haze: airNavy, visibility: 1, max: 0 },
     height,
     light: L,
-    zNear: 2.5,
+    zNear: (0.62 * cam.focal * cam.eye) / (H - hY),
     zFar,
     candidates: 3000,
-    // ≤ 3 px of constant colour per strip (at 3840 wide) everywhere: the
-    // plain has no occlusion, so every kept slice is a full-width strip.
+    // ≤ 3 px of constant colour per strip (at 3840 wide) everywhere.
     maxBand: 3,
     samples: 420,
     // sRGB 0–1: on near-black ground a coarser fit reads as stacked arcs.
-    tolerance: 1.2 / 255,
+    tolerance: 1.6 / 255,
     surface: (_lam, x, z) => {
       const az = Math.atan2(x, z);
-      const { lam, up } = lightAt(x, z);
-      // Skylight from the navy dome on faces turned up; the ring's raking
-      // light (scaled by how bright the ring is behind this direction).
-      const base = mix(ink, inkSky, up ** 6 * 0.35);
-      const lift = Math.min(1, lam * 4.5) ** 1.1;
-      const body = mix(base, landLit, lift);
+      const { ring: warm, up } = lightAt(x, z);
+      // Skylight from the navy dome on faces turned up, plus the ring.
+      const base = mix(ink, inkSky, up ** 6 * 0.5);
+      const body = mix(base, landLit, Math.min(0.95, (0.15 * warm) ** 1.15));
       const hz = Math.min(atmZ.max, 1 - Math.exp(-z / atmZ.visibility));
       return mix(body, airAt(az), hz);
     },

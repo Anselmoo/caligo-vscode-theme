@@ -250,13 +250,56 @@ export interface MoonOptions {
   rng: () => number;
 }
 
+/** Near-side landmarks in the disc's frame (x to the viewer's right, y down, units of the radius). */
+const MARIA: ReadonlyArray<readonly [x: number, y: number, rx: number, ry: number]> = [
+  // Procellarum, a chain of lobes down the left side, and the seas it runs into
+  [-0.7, -0.3, 0.13, 0.2],
+  [-0.62, -0.05, 0.2, 0.26],
+  [-0.5, 0.16, 0.17, 0.15],
+  [-0.36, -0.12, 0.13, 0.1],
+  [-0.3, -0.4, 0.27, 0.25], // Imbrium
+  [-0.48, 0.41, 0.1, 0.1], // Humorum
+  [-0.17, 0.35, 0.18, 0.12], // Nubium
+  [-0.24, 0.2, 0.11, 0.09], // Cognitum
+  [-0.3, -0.76, 0.2, 0.035], // Frigoris, a thin arc along the north
+  [0.02, -0.8, 0.22, 0.035],
+  [0.29, -0.74, 0.16, 0.035],
+  [0.25, -0.44, 0.17, 0.16], // Serenitatis
+  [0.36, -0.14, 0.2, 0.15], // Tranquillitatis
+  [0.52, -0.02, 0.12, 0.1],
+  [0.67, 0.08, 0.1, 0.18], // Fecunditatis
+  [0.5, 0.24, 0.09, 0.09], // Nectaris
+  [0.79, -0.28, 0.085, 0.065], // Crisium
+  [0.03, -0.24, 0.07, 0.05], // Vaporum
+];
+/** Dark enough to show inside the maria: titanium-rich basalts and flooded craters. */
+const DARK_SPOTS: ReadonlyArray<readonly [x: number, y: number, rx: number, ry: number]> = [
+  [0.38, -0.22, 0.13, 0.06],
+  [-0.66, 0.05, 0.12, 0.13],
+  [-0.93, 0.09, 0.05, 0.05], // Grimaldi
+  [-0.1, -0.78, 0.035, 0.022], // Plato
+  [0.8, -0.28, 0.055, 0.04],
+];
+/** Young craters with bright ejecta: x, y, crater radius, reach and number of their rays. */
+const RAY_CRATERS: ReadonlyArray<
+  readonly [x: number, y: number, r: number, reach: number, rays: number]
+> = [
+  [-0.14, 0.68, 0.034, 1.05, 15], // Tycho
+  [-0.33, -0.16, 0.038, 0.3, 12], // Copernicus
+  [-0.6, -0.14, 0.018, 0.2, 9], // Kepler
+  [-0.67, -0.4, 0.018, 0.16, 8], // Aristarchus
+  [0.56, -0.28, 0.012, 0.13, 7], // Proclus
+];
+
 /**
- * The Moon at "level 3": one albedo group (lit-colour disc, maria in the real
- * near-side layout, craters with shadowed sunward walls and bright far rims,
- * mottling via a turbulence filter restricted to the disc) drawn twice — once
- * through an alpha mask made of the terminator gradient (the lit side) and
- * once faintly as earthshine. The terminator is a circle through the horn
- * tips: outside it is lit for a crescent, inside it for a gibbous moon.
+ * The Moon: one albedo group (highlands, maria in the real near-side layout, ray systems, craters)
+ * drawn twice — once through an alpha mask made of the terminator gradient (the lit side) and once
+ * faintly as earthshine. The terminator is a circle through the horn tips: outside it is lit for a
+ * crescent, inside it for a gibbous moon.
+ *
+ * Coastlines and relief come from noise restricted to the disc: the maria are displaced by fractal
+ * noise, so their shores have bays instead of ellipse edges, and the highlands are a noise height
+ * field lit from the sun's side. Frequencies scale with the radius, so every size looks alike.
  */
 export function moonBrick(o: MoonOptions): BrickOutput {
   const pre = o.pre;
@@ -273,70 +316,61 @@ export function moonBrick(o: MoonOptions): BrickOutput {
   // Lit-band width at (x, y): distance inside the terminator, in units of R.
   const litDepth = (x: number, y: number) =>
     hx / R + (crescent ? -1 : 1) * Math.sqrt((rho / R) ** 2 - y * y) - x;
-  const mareTone = mix(o.light, o.dark, 0.34);
-  const craterShade = mix(o.light, o.dark, 0.6);
+  const mareTone = mix(o.light, o.dark, 0.36);
+  const deepMare = mix(o.light, o.dark, 0.5);
+  const craterShade = mix(o.light, o.dark, 0.62);
   const craterRim = shade(o.light, 1.12);
-  const mottle = mix(o.light, o.dark, 0.45);
+  const seed = () => Math.floor(mrng() * 1000);
 
-  // Maria of the near side (x east→west is −→+, north up): soft, rimless.
-  const maria: Array<[number, number, number, number, number]> = [
-    // x, y, rx, ry, strength — Procellarum is three lobes so it reads irregular
-    [-0.62, -0.1, 0.25, 0.33, 0.9],
-    [-0.52, 0.14, 0.2, 0.2, 0.8],
-    [-0.74, -0.32, 0.13, 0.15, 0.75],
-    [-0.86, 0.06, 0.06, 0.065, 1], // Grimaldi
-    [-0.35, -0.35, 0.28, 0.25, 0.9], // Imbrium
-    [-0.45, 0.4, 0.11, 0.11, 0.8], // Humorum
-    [-0.15, 0.4, 0.18, 0.15, 0.75], // Nubium
-    [-0.05, -0.64, 0.32, 0.07, 0.6], // Frigoris
-    [0.15, -0.35, 0.17, 0.16, 0.9], // Serenitatis
-    [0.3, -0.1, 0.2, 0.18, 0.85], // Tranquillitatis
-    [0.5, 0.15, 0.13, 0.15, 0.75], // Fecunditatis
-    [0.6, -0.25, 0.1, 0.09, 0.95], // Crisium
-  ];
-  const mariaEls = maria
-    .map(
-      ([x, y, rx, ry, s]) =>
-        `<ellipse cx="${n(x * R)}" cy="${n(y * R)}" rx="${n(rx * fore(x) * R)}" ry="${n(ry * fore(y) * R)}" fill="url(#${pre}-mare)" opacity="${n(s, 2)}"/>`
-    )
-    .join("\n");
+  const ellipse = (x: number, y: number, rx: number, ry: number, attrs = "") =>
+    `<ellipse cx="${n(x * R, 2)}" cy="${n(y * R, 2)}" rx="${n(rx * R, 2)}" ry="${n(ry * R, 2)}"${attrs}/>`;
+  const mariaEls = MARIA.map(m => ellipse(...m)).join("");
+  const darkEls = DARK_SPOTS.map(m => ellipse(...m)).join("");
 
-  // Craters: a few named landmarks plus a power-law scatter weighted toward
-  // the lit band. One element each; the shared gradient puts the sunward
-  // wall in shadow and a thin bright rim on the far wall.
-  const craters: Array<[number, number, number]> = [
-    [-0.33, -0.16, 0.055], // Copernicus
-    [-0.53, -0.13, 0.034], // Kepler
-    [-0.68, -0.4, 0.03], // Aristarchus
-    [-0.14, 0.68, 0.05], // Tycho
-  ];
-  for (let k = 0; k < 16; k++) {
-    for (;;) {
-      const lit = k < 10;
-      const x = lit ? -0.97 + mrng() * (1.03 + o.terminator) : mrng() * 2 - 1;
-      const y = mrng() * 2 - 1;
-      const r = Math.min(0.11, 0.032 * (1 - mrng()) ** (-1 / 1.7));
-      if (Math.hypot(x, y) + r < 0.97) {
-        craters.push([x, y, r]);
-        break;
-      }
-    }
+  // Rays: thin tapered wedges, uneven in length and direction, brightest at the crater.
+  const rays = RAY_CRATERS.map(([x, y, r, reach, count], i) => {
+    const spokes = Array.from({ length: count }, (_, k) => {
+      const a = ((k + mrng() * 0.8) / count) * 2 * Math.PI;
+      const len = r * 1.6 + reach * (0.25 + 0.75 * mrng() ** 1.6);
+      const half = r * (0.25 + 0.4 * mrng());
+      const [ux, uy] = [Math.cos(a), Math.sin(a)];
+      const at = (d: number, w: number) =>
+        `${n((x + ux * d - uy * w) * R, 2)} ${n((y + uy * d + ux * w) * R, 2)}`;
+      return `M${at(0, -half)}L${at(len, 0)}L${at(0, half)}Z`;
+    }).join("");
+    const id = `${pre}-ray${i}`;
+    return {
+      def: `<radialGradient id="${id}" gradientUnits="userSpaceOnUse" cx="${n(x * R, 2)}" cy="${n(y * R, 2)}" r="${n((reach + r) * R, 2)}">
+  <stop offset="0" stop-color="${craterRim}" stop-opacity="0.6"/>
+  <stop offset="0.2" stop-color="${craterRim}" stop-opacity="0.3"/>
+  <stop offset="1" stop-color="${craterRim}" stop-opacity="0"/>
+</radialGradient>`,
+      el: `<path d="${spokes}" fill="url(#${id})"/>${ellipse(x, y, r * 2.4 * fore(x), r * 2.4 * fore(y), ` fill="url(#${pre}-splash)"`)}`,
+    };
+  });
+
+  // Craters: a power-law scatter, denser in the southern highlands and along the terminator, where
+  // the low sun throws long shadows. The shared gradient shades the sunward wall and lights the far.
+  const craters: Array<[number, number, number]> = RAY_CRATERS.map(([x, y, r]) => [x, y, r]);
+  while (craters.length < 90) {
+    const nearTerminator = craters.length % 3 !== 0;
+    const y = nearTerminator ? mrng() * 1.9 - 0.95 : 0.15 + mrng() * 0.8;
+    const edge = litDepth(0, y);
+    const x = nearTerminator ? edge - 0.42 * mrng() ** 1.4 : mrng() * 1.5 - 0.7;
+    const r = Math.min(0.075, 0.011 * (1 - mrng()) ** (-1 / 1.7));
+    if (Math.hypot(x, y) + r < 0.975) craters.push([x, y, r]);
   }
   const craterEls = craters
     .map(([x, y, r]) => {
-      // Strongest near the terminator (low sun, long shadows), flatter toward
-      // the bright limb where the sun stands high.
-      const k = Math.min(1, Math.max(0.4, 1 - litDepth(x, y) / 0.75));
-      return `<ellipse cx="${n(x * R)}" cy="${n(y * R)}" rx="${n(r * fore(x) * R, 2)}" ry="${n(r * fore(y) * R, 2)}" fill="url(#${pre}-crater)" opacity="${n(k, 2)}"/>`;
+      const low = Math.min(1, Math.max(0, 1 - litDepth(x, y) / 0.5));
+      return ellipse(
+        x,
+        y,
+        r * fore(x),
+        r * fore(y),
+        ` fill="url(#${pre}-crater)" opacity="${n(0.22 + 0.78 * low ** 1.3, 2)}"`
+      );
     })
-    .join("\n");
-  // Young ray craters read as small bright splashes, not as holes.
-  const rays = craters
-    .slice(0, 4)
-    .map(
-      ([x, y, r]) =>
-        `<ellipse cx="${n(x * R)}" cy="${n(y * R)}" rx="${n(r * 2.6 * fore(x) * R)}" ry="${n(r * 2.6 * fore(y) * R)}" fill="url(#${pre}-ray)"/>`
-    )
     .join("\n");
 
   // Crescent: lit = outside the terminator circle (centre on the dark side).
@@ -365,42 +399,52 @@ export function moonBrick(o: MoonOptions): BrickOutput {
   const box = `x="${n(-R)}" y="${n(-R)}" width="${n(2 * R)}" height="${n(2 * R)}"`;
   return {
     defs: `${litDefs}
-<radialGradient id="${pre}-mare">
-  <stop offset="0" stop-color="${mareTone}" stop-opacity="0.9"/>
-  <stop offset="0.45" stop-color="${mareTone}" stop-opacity="0.75"/>
-  <stop offset="0.75" stop-color="${mareTone}" stop-opacity="0.35"/>
-  <stop offset="1" stop-color="${mareTone}" stop-opacity="0"/>
-</radialGradient>
-<linearGradient id="${pre}-crater">
-  <stop offset="0" stop-color="${craterShade}" stop-opacity="0.5"/>
-  <stop offset="0.2" stop-color="${craterShade}" stop-opacity="0.45"/>
-  <stop offset="0.45" stop-color="${craterShade}" stop-opacity="0.08"/>
-  <stop offset="0.6" stop-color="${craterRim}" stop-opacity="0"/>
-  <stop offset="0.82" stop-color="${craterRim}" stop-opacity="0.35"/>
-  <stop offset="0.93" stop-color="${craterRim}" stop-opacity="0.55"/>
-  <stop offset="1" stop-color="${craterRim}" stop-opacity="0.2"/>
-</linearGradient>
-<radialGradient id="${pre}-ray">
-  <stop offset="0" stop-color="${craterRim}" stop-opacity="0.45"/>
-  <stop offset="0.35" stop-color="${craterRim}" stop-opacity="0.15"/>
+${rays.map(r => r.def).join("\n")}
+<radialGradient id="${pre}-splash">
+  <stop offset="0" stop-color="${craterRim}" stop-opacity="0.7"/>
+  <stop offset="0.4" stop-color="${craterRim}" stop-opacity="0.3"/>
   <stop offset="1" stop-color="${craterRim}" stop-opacity="0"/>
 </radialGradient>
+<linearGradient id="${pre}-crater">
+  <stop offset="0" stop-color="${craterShade}" stop-opacity="0.75"/>
+  <stop offset="0.3" stop-color="${craterShade}" stop-opacity="0.6"/>
+  <stop offset="0.55" stop-color="${craterShade}" stop-opacity="0.1"/>
+  <stop offset="0.7" stop-color="${craterRim}" stop-opacity="0.1"/>
+  <stop offset="0.93" stop-color="${craterRim}" stop-opacity="0.8"/>
+  <stop offset="1" stop-color="${craterRim}" stop-opacity="0.2"/>
+</linearGradient>
+<radialGradient id="${pre}-limb" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="${n(R)}">
+  <stop offset="0.6" stop-color="${o.dark}" stop-opacity="0"/>
+  <stop offset="0.88" stop-color="${o.dark}" stop-opacity="0.1"/>
+  <stop offset="1" stop-color="${o.dark}" stop-opacity="0.3"/>
+</radialGradient>
+<filter id="${pre}-mariatex" filterUnits="userSpaceOnUse" ${box} color-interpolation-filters="sRGB">
+  <feGaussianBlur in="SourceGraphic" stdDeviation="${n(R * 0.028, 2)}" result="b"/>
+  <feTurbulence type="fractalNoise" baseFrequency="${n(5.2 / R, 5)}" numOctaves="5" seed="${seed()}" result="t"/>
+  <feDisplacementMap in="b" in2="t" scale="${n(R * 0.3, 2)}" xChannelSelector="R" yChannelSelector="G"/>
+</filter>
+<filter id="${pre}-raytex" filterUnits="userSpaceOnUse" ${box} color-interpolation-filters="sRGB">
+  <feGaussianBlur in="SourceGraphic" stdDeviation="${n(R * 0.007, 2)}" result="b"/>
+  <feTurbulence type="fractalNoise" baseFrequency="${n(11 / R, 5)}" numOctaves="4" seed="${seed()}" result="t"/>
+  <feDisplacementMap in="b" in2="t" scale="${n(R * 0.13, 2)}" xChannelSelector="R" yChannelSelector="G"/>
+</filter>
 <filter id="${pre}-moontex" filterUnits="userSpaceOnUse" ${box} color-interpolation-filters="sRGB">
-  <feGaussianBlur in="SourceGraphic" stdDeviation="0.6" result="b"/>
-  <feTurbulence type="fractalNoise" baseFrequency="0.07" numOctaves="3" seed="${Math.floor(mrng() * 1000)}" result="t"/>
-  <feColorMatrix in="t" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0.9 0 0 0 -0.42" result="a"/>
-  <feFlood flood-color="${mottle}"/>
-  <feComposite in2="a" operator="in" result="m"/>
-  <feMerge><feMergeNode in="m"/><feMergeNode in="b"/></feMerge>
+  <feTurbulence type="fractalNoise" baseFrequency="${n(9 / R, 5)}" numOctaves="5" seed="${seed()}" result="t"/>
+  <feColorMatrix in="t" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  1.2 0.6 0 0 -0.4" result="h"/>
+  <feDiffuseLighting in="h" surfaceScale="${n(R * 0.0035, 2)}" diffuseConstant="1.17" lighting-color="white" result="relief">
+    <feDistantLight azimuth="180" elevation="60"/>
+  </feDiffuseLighting>
+  <feBlend in="relief" in2="SourceGraphic" mode="multiply"/>
 </filter>
 <clipPath id="${pre}-moonclip"><circle r="${n(R)}"/></clipPath>
 <mask id="${pre}-moonlit" maskUnits="userSpaceOnUse" ${box} style="mask-type:alpha"><circle r="${n(R)}" fill="url(#${pre}-moon)"/></mask>
-<g id="${pre}-moon-albedo" filter="url(#${pre}-moontex)" clip-path="url(#${pre}-moonclip)">
+<g id="${pre}-moon-albedo" clip-path="url(#${pre}-moonclip)"><g filter="url(#${pre}-moontex)">
 <circle r="${n(R * 1.03)}" fill="url(#${pre}-moonbase)"/>
-${mariaEls}
-${rays}
+<g filter="url(#${pre}-mariatex)" fill="${mareTone}" opacity="0.86">${mariaEls}<g fill="${deepMare}" opacity="0.6">${darkEls}</g></g>
+<g filter="url(#${pre}-raytex)">${rays.map(r => r.el).join("\n")}</g>
 ${craterEls}
-</g>`,
+<circle r="${n(R)}" fill="url(#${pre}-limb)"/>
+</g></g>`,
     elements: `<g transform="translate(${n(o.cx)} ${n(o.cy)}) rotate(${o.rotate})">
 <use href="#${pre}-moon-albedo" opacity="${o.earthshine ?? 0.035}"/>
 <use href="#${pre}-moon-albedo" mask="url(#${pre}-moonlit)"/>

@@ -2,17 +2,17 @@
  * MidnightAtelier — a full moon over a breezy lake, one lit studio window.
  *
  * Concept: a high full moon stands over a lake at midnight. The water carries
- * no second moon disc: a light breeze breaks its reflection into a broad
- * glitter path that widens toward the viewer and breaks into single glints
- * near it. Low, backlit hills close the far shore; a taller wooded ridge rises
- * on the right with a fine comb of conifers on its skyline, and a low wooded
- * spit leaves that shore toward the lake. Mist pools along the waterline.
+ * no second moon disc: a light breeze breaks its reflection into a glitter path
+ * that is a dense, fine neck at the far shore and opens toward the viewer. Low,
+ * backlit, wooded hills close the far shore; on the right two ridges stand one
+ * behind the other with mist in the fold between them, and a low wooded spit
+ * leaves that shore toward the lake.
  *
  * World: x right, y up, z away (world units, eye 1.2 above the water). The
  * lake is the plane y = 0; the shore is ONE height field clamped to the water
- * level: far range z ≈ 190 (lower under the moon), left hills z ≈ 96, right
- * ridge z ≈ 66, a spit tongue from z ≈ 50 (azimuth 0.22) to its tip at z ≈ 35
- * (azimuth 0.04), and a near bank at z < 1.1, h ≈ 0.12. The bank lies below
+ * level: far range z ≈ 190 (lower under the moon), left hills z ≈ 96, a taller
+ * back ridge z ≈ 88 behind the right shore ridge z ≈ 66, a spit tongue
+ * from z ≈ 50 (azimuth 0.22) to its tip at z ≈ 35 (azimuth 0.04), and a near bank at z < 1.1, h ≈ 0.12. The bank lies below
  * the landscape frames' bottom row (z ≈ 3) and only enters the portrait frame,
  * where it keeps the text pill calm. Rendered with depthSlices — a private
  * copy of scene3d's terrainSlices with two fixes (fully hidden slices,
@@ -35,9 +35,15 @@
  *     mirror rays that hit the shore is Φ((horizon slope − eye/z)/(2σ)). Plus
  *     the moon's glitter as a Cox–Munk field with Smith masking,
  *     radiance ∝ F·p(slope)·G/(4·cosθv·cos⁴β): the path's width, its widening
- *     toward the viewer and its fade all follow from that one formula. Near
- *     the viewer, where one facet is larger than a pixel, part of that energy
- *     is drawn as discrete soft glints, Poisson-sampled from the same field.
+ *     toward the viewer and its fade follow from that formula, with the slope
+ *     rms growing toward the viewer and a mild exposure lift (tuned, not
+ *     derived). The energy is drawn as one population of tapered flashes from
+ *     the horizon to the frame's bottom, plus larger soft glints near the
+ *     viewer; both are Poisson-sampled from the same field and crowd on the
+ *     faces of the resolved waves.
+ *   · Resolved waves (waveAt): long-crested noise octaves, each used only where
+ *     its wavelength spans several slice bands. They tilt the mirror, so the
+ *     shore's image breaks into flat lenses instead of blurring away.
  *   · Breeze: slope rms 0.08 × gust (0.5–1.5, noise) × (0.4 + 0.6·lee), floor
  *     0.015, σx : σz = 1.1 : 0.9; calmer in the lee of the far shore, so the
  *     shore mirrors there.
@@ -48,11 +54,12 @@
  * along each line of sight — it pools along the shoreline, thins with
  * distance and is brighter toward the moon (forward scattering).
  *
- * Personal touch ("atelier", a studio at midnight): no house, only one warm
- * window where the spit meets the right-hand shore, placed by querying the
- * height field. Its reflection uses the same slope model with the window as
- * a near point source (solid angle ∝ 1/d²), which gives a short, narrow
- * vertical smear.
+ * Personal touch ("atelier", a studio at midnight): one warm window in a low
+ * gabled cabin where the spit meets the right-hand shore, placed by querying
+ * the height field, with a chimney, a few firs and a short jetty. All of it is
+ * ~40 px wide on a 1920 screen: found on the second look. The window's
+ * reflection uses the same slope model with the window as a near point source
+ * (solid angle ∝ 1/d²), which gives a short, narrow vertical smear.
  */
 import { converter, oklch } from "culori";
 import { mergeBricks } from "../composer.js";
@@ -352,6 +359,7 @@ export function midnightAtelierMotif(p: BrickParams): ComposedWallpaper {
   const air = mix(haze, inkShadow, 0.35);
   const mistBase = keepLightness(mix(haze, moonLight, 0.1), bgL + 0.06, bgL + 0.13);
   const waterBody = shade(c.bg, 0.42);
+  const foldTint = mix(air, mistBase, 0.6);
 
   // ── Camera (per platform) and the moon's direction ───────────────────────
   // Landscape: focal = 1.0·H, so the tablet sees the central 75 % of the
@@ -530,8 +538,11 @@ export function midnightAtelierMotif(p: BrickParams): ComposedWallpaper {
   const nz2 = valueNoise2D(key("shore-2"), 64);
   const bump = (t: number) => (t < 0 ? Math.exp(-t * t) : Math.exp(-((t / 2.6) ** 2)));
   const gauss = (x: number, m: number, s: number) => Math.exp(-(((x - m) / s) ** 2));
+  // Each landform returns early outside its reach (the profile there is < 1e-3):
+  // most depth candidates are open water, so this is most of the compose time.
   const ridgeFar = (x: number, z: number) => {
     const a = x / z;
+    if (z < 115) return 0;
     const zc = 190 + 22 * nz(a * 3, 1.5);
     // A shallow dip under the moon, a little rise either side of it.
     const h = (4.6 + 1.6 * nz(a * 4 + 7, 3.1)) * (1 - 0.55 * gauss(a, moonAz, 0.16));
@@ -539,6 +550,7 @@ export function midnightAtelierMotif(p: BrickParams): ComposedWallpaper {
   };
   const ridgeLeft = (x: number, z: number) => {
     const a = x / z;
+    if (a > -0.26 || z < 48) return 0;
     const zc = 96 + 10 * nz(a * 2.5 + 3, 5.3);
     // Broad rounded hills from the left edge, tapering out before the moon.
     const h = 5.6 * smooth01((-0.26 - a) / 0.38) * (0.8 + 0.3 * nz(a * 3 + 11, 8.2));
@@ -546,13 +558,25 @@ export function midnightAtelierMotif(p: BrickParams): ComposedWallpaper {
   };
   const ridgeRight = (x: number, z: number) => {
     const a = x / z;
+    if (a < -0.02 || z < 20) return 0;
     const zc = 66 + 12 * nz(a * 2 + 5, 9.9);
     // Rises from a low saddle right of the moon to a long wooded ridge.
     const h = (1.2 + 4.4 * smooth01((a - 0.05) / 0.55)) * (0.9 + 0.2 * nz(a * 5 + 2, 12.7));
-    return h * bump((z - zc) / 11) * smooth01((a + 0.02) / 0.1);
+    // Toward the right the shore ridge drops and a taller one stands behind it:
+    // two skylines with a mist-filled fold between them.
+    const front = 1 - 0.46 * smooth01((a - 0.24) / 0.2) * (0.75 + 0.5 * nz(a * 6 + 31, 4.4));
+    return h * front * bump((z - zc) / 11) * smooth01((a + 0.02) / 0.1);
+  };
+  const ridgeBack = (x: number, z: number) => {
+    const a = x / z;
+    if (a < 0.17 || z < 56) return 0;
+    const zc = 88 + 8 * nz(a * 2.4 + 15, 6.6);
+    const h = 7.6 * smooth01((a - 0.17) / 0.5) * (0.86 + 0.26 * nz(a * 4.2 + 9, 14.1));
+    return h * bump((z - zc) / 9);
   };
   const ridgeSpit = (x: number, z: number) => {
     const a = x / z;
+    if (a < 0.025 || Math.abs(z - 42) > 18) return 0;
     // A low tongue of land leaving the right shore near the window and
     // reaching toward the viewer-left: its centre line runs from z ≈ 50 at
     // a = 0.22 to its tip at z ≈ 35, a = 0.04; it is lowest at the tip.
@@ -593,8 +617,15 @@ export function midnightAtelierMotif(p: BrickParams): ComposedWallpaper {
     return s;
   };
   const rawHeight = (x: number, z: number) => {
-    const r = Math.max(ridgeFar(x, z), ridgeLeft(x, z), ridgeRight(x, z), ridgeSpit(x, z));
+    const r = Math.max(
+      ridgeFar(x, z),
+      ridgeLeft(x, z),
+      ridgeBack(x, z),
+      ridgeRight(x, z),
+      ridgeSpit(x, z)
+    );
     if (z < 1.3) return Math.max(nearBank(x, z), lakeBed);
+    if (r === 0) return lakeBed;
     // Texture scales with the landform, so the lake bed stays flat.
     return lakeBed + r * (1 + texture(x, z)) + 0.3 * smooth01(r / 0.4);
   };
@@ -604,7 +635,7 @@ export function midnightAtelierMotif(p: BrickParams): ComposedWallpaper {
     if (z < 1.6) return 1; // the near bank: dark grass, never a lit dune
     // The right ridge is wooded above its foot; the edge wanders with noise.
     // The spit is wooded too, so it reads as a dark tongue, not a lit mound.
-    const ar = Math.max(ridgeRight(x, z), ridgeSpit(x, z) * 3);
+    const ar = Math.max(ridgeRight(x, z), ridgeBack(x, z), ridgeSpit(x, z) * 3);
     const others = Math.max(ridgeFar(x, z), ridgeLeft(x, z));
     const foot = z < 45 ? 0.15 : 0.7; // the spit is low: wooded down to its shore
     const w =
@@ -627,10 +658,16 @@ export function midnightAtelierMotif(p: BrickParams): ComposedWallpaper {
 
   // Shelter is a broad effect: the shore distance averaged over ±0.08 in
   // azimuth, so the lee never ends along a vertical line in the water.
+  const leeCache = new Map<number, number>();
   const shoreSmooth = (a: number) => {
-    let s = 0;
-    for (let i = -4; i <= 4; i++) s += Math.min(230, shoreZ(a + i * 0.02));
-    return s / 9;
+    const k = Math.round(a * 1000);
+    let s = leeCache.get(k);
+    if (s === undefined) {
+      s = 0;
+      for (let i = -4; i <= 4; i++) s += Math.min(230, shoreZ(k / 1000 + i * 0.02)) / 9;
+      leeCache.set(k, s);
+    }
+    return s;
   };
 
   // ── Breeze: slope rms per water point ────────────────────────────────────
@@ -647,6 +684,46 @@ export function midnightAtelierMotif(p: BrickParams): ComposedWallpaper {
     return { sx: s * 1.1, sz: s * 0.9 };
   };
 
+  // The slopes that make the glitter: long waves tilt more of the near water
+  // toward the moon than the far, foreshortened rows show, so the path is a
+  // narrow neck at the horizon and opens toward the viewer.
+  // A facet mirrors the moon to the eye when it tilts by half the moon's elevation. Portrait frames
+  // hang the moon about twice as high, so far waves need that much more slope to carry the path.
+  const steepness = portrait
+    ? Math.max(1, moonDir[1] / Math.hypot(moonDir[0], moonDir[2]) / 0.35)
+    : 1;
+  const glintSigma = (x: number, z: number) => {
+    const sg = sigmaAt(x, z);
+    const u = clamp01((focal * eye) / z / (H - horY));
+    const k = 0.56 + 0.92 * u ** 0.8;
+    // Gusts count half here: they roughen the path's edge, never cut it.
+    return {
+      sx: (0.5 * sg.sx + 0.036) * k,
+      sz: Math.max(0.5 * sg.sz + 0.03, 0.05) * (0.85 + 0.25 * u) * (1 + (steepness - 1) * (1 - u)),
+    };
+  };
+
+  // Resolved waves: crests long across the view and short along it, one octave
+  // per scale. An octave takes part only where its wavelength spans several
+  // slice bands, so far water stays smooth instead of aliasing into stripes.
+  const waveN = valueNoise2D(key("waves"), 64);
+  const waveAt = (x: number, z: number) => {
+    const row = (5 * z * z) / (focal * eye); // depth covered by one band
+    let s = 0;
+    let wl = 2.4;
+    for (let o = 0; o < 7; o++) {
+      if (wl / row < 1.6) break;
+      // … and hands over to the next one before it grows into a broad, dark
+      // gap across the path (the nearest rows would otherwise break off).
+      const w = smooth01((wl / row - 1.6) / 2.4) * (1 - smooth01((wl / row - 11) / 14));
+      // Crests run slightly oblique, each octave at its own angle.
+      const skew = [0.18, -0.12, 0.26, -0.22, 0.1, -0.17, 0.2][o];
+      s += w * 0.42 * waveN(x / (wl * 2.6) + o * 9.7, (z + skew * x) / wl + o * 5.3);
+      wl *= 0.52;
+    }
+    return s;
+  };
+
   // Cox–Munk glitter radiance (unnormalised) toward the eye from water point
   // P = (x, 0, z) for a source in direction `s` (unit, from P).
   const glitter = (x: number, z: number, s: V3, sg: { sx: number; sz: number }) => {
@@ -661,6 +738,10 @@ export function midnightAtelierMotif(p: BrickParams): ComposedWallpaper {
     return (fresnel(dot(v, h)) * pdf * mask) / (4 * Math.max(0.02, v[1]) * h[1] ** 4);
   };
 
+  // Exposure: the eye adapts along the path, so the dim near part is lifted a
+  // little against the crowded far part — the path fades, it never breaks off.
+  const lift = (z: number) => 1 + 1.1 * clamp01((focal * eye) / z / (H - horY));
+
   // Normalise the moon's glitter to its brightest visible value (scan the
   // visible water on a coarse screen grid).
   let gMax = 1e-9;
@@ -669,7 +750,7 @@ export function midnightAtelierMotif(p: BrickParams): ComposedWallpaper {
     const z = (focal * eye) / (y - horY);
     for (let i = 0; i <= 60; i++) {
       const x = (((i / 60) * W - cx * W) * z) / focal;
-      gMax = Math.max(gMax, glitter(x, z, moonDir, sigmaAt(x, z)));
+      gMax = Math.max(gMax, glitter(x, z, moonDir, glintSigma(x, z)));
     }
   }
 
@@ -686,7 +767,7 @@ export function midnightAtelierMotif(p: BrickParams): ComposedWallpaper {
     const zs = shoreSmooth(x / z);
     const atShore = Math.exp(-(((z - zs) / 16) ** 2)) + 0.25 * smooth01((z - zs) / 10);
     const rho =
-      (0.05 * smooth01(0.5 + 0.9 * fogN(x * 0.035, z * 0.035 + 17)) ** 1.5 * atShore) /
+      (0.05 * smooth01(0.42 + 1.1 * fogN(x * 0.055, z * 0.04 + 17)) ** 1.5 * atShore) /
       (1 + (z / 110) ** 2);
     const D = Math.hypot(x, z, eye - h);
     const dh = eye - h;
@@ -717,27 +798,48 @@ export function midnightAtelierMotif(p: BrickParams): ComposedWallpaper {
   // (tilted by 2α for a facet tilt α); the shore is found by marching it
   // through the height field, the sky otherwise. Five stratified slope
   // samples give the breeze blur of the mirror image.
-  const reflectAt = (x: number, z: number, sz: number) => {
+  // Land profile along one azimuth (depth, height), sampled once and reused by
+  // every water point on that azimuth.
+  const landCache = new Map<number, Array<[number, number]>>();
+  const landAlong = (a: number) => {
+    const k = Math.round(a * 1000);
+    let list = landCache.get(k);
+    if (!list) {
+      list = [];
+      const aa = k / 1000;
+      const zs = shoreZ(aa);
+      if (zs < 255)
+        for (let zz = zs; zz < 260; zz += Math.max(0.35, 0.01 * zz)) {
+          const hh = rawHeight(aa * zz, zz);
+          if (hh > 0) list.push([zz, hh]);
+        }
+      landCache.set(k, list);
+    }
+    return list;
+  };
+  const reflectAt = (x: number, z: number, sz: number, tilt: number) => {
     // The shore's horizon seen from P along its azimuth: the steepest
     // land elevation slope h/(zz − z) and the land colour there.
     const a = x / z;
-    const zs = shoreZ(a);
-    const base = eye / z; // slope of the mirror ray for a level facet
+    const base = Math.max(0.002, eye / z + tilt); // slope of the mirror ray off this wave
     let top = 0;
-    let topCol = "";
-    if (zs < 255) {
-      for (let zz = Math.max(z + 0.01, zs); zz < 260; zz += Math.max(0.35, 0.01 * zz)) {
-        if (9 / (zz - z) < top) break; // nothing farther can rise above it
-        const hh = rawHeight(a * zz, zz);
-        const sl = hh / (zz - z);
-        if (sl > top) {
-          top = sl;
-          // The mirror sees the shadowed, viewer-facing side of the land.
-          const lc = mix(inkShadow, forestInk, forestAmount(a * zz, zz, hh));
-          const hz = Math.min(0.42, 1 - Math.exp(-(zz - z * 0.5) / 120));
-          topCol = mix(mix(lc, mistColour(a * zz, zz), fogAt(a * zz, zz, hh)), air, hz);
-        }
+    let zt = 0;
+    let ht = 0;
+    for (const [zz, hh] of landAlong(a)) {
+      if (zz <= z + 0.01) continue;
+      const sl = hh / (zz - z);
+      if (sl > top) {
+        top = sl;
+        zt = zz;
+        ht = hh;
       }
+    }
+    let topCol = "";
+    if (top > 0) {
+      // The mirror sees the shadowed, viewer-facing side of the land.
+      const lc = mix(inkShadow, forestInk, forestAmount(a * zt, zt, ht));
+      const hz = Math.min(0.42, 1 - Math.exp(-(zt - z * 0.5) / 120));
+      topCol = mix(mix(lc, mistColour(a * zt, zt), fogAt(a * zt, zt, ht)), air, hz);
     }
     // A facet tilt α turns the mirror ray by 2α; with Gaussian slopes the
     // share of rays that hit the shore is Φ((top − base)/(2σ)) — the
@@ -752,18 +854,26 @@ export function midnightAtelierMotif(p: BrickParams): ComposedWallpaper {
   // near the viewer, where one facet spans more than a pixel).
   const glintLz = 0.07; // typical facet depth, world units
   const glintPx = (z: number) => (focal * eye * glintLz) / (z * z);
-  const sparkFrac = (z: number) => 0.6 * smooth01((glintPx(z) - 1.2) / 4);
+  const sparkFrac = (z: number) => 0.75 * smooth01((glintPx(z) - 0.5) / 5);
   // Soft shoulder: bright glitter compresses instead of clipping to a flat blob.
   const glow = (b: number) => 0.7 * (1 - Math.exp(-1.6 * b));
   const waterColour = (x: number, z: number) => {
     const v = norm([-x, eye, -z]);
     const sg = sigmaAt(x, z);
     const F = fresnel(v[1]);
-    const refl = reflectAt(x, z, sg.sz);
+    const wave = waveAt(x, z);
+    // The mirror sees the long waves as tilts (they shift the image up and
+    // down, breaking it into flat lenses) and only the finest as blur.
+    const tilt = wave * (0.012 + 0.22 * (eye / z));
+    const refl = reflectAt(x, z, 0.34 * sg.sz, tilt);
     // Reflectance with a floor: the night lake still shows the sky faintly.
-    let col = mix(waterBody, refl, Math.min(0.92, 0.18 + 1.15 * F));
-    const b = glitter(x, z, moonDir, sg) / gMax;
-    col = mix(col, moonLight, glow(b) * (1 - 0.45 * sparkFrac(z)));
+    let col = mix(waterBody, refl, Math.min(0.92, 0.24 + 1.2 * F + 0.1 * wave));
+    const b = glitter(x, z, moonDir, glintSigma(x, z)) / gMax;
+    col = mix(
+      col,
+      moonLight,
+      0.8 * glow(b * Math.max(0.35, 1 + 0.9 * wave)) * (1 - 0.8 * sparkFrac(z))
+    );
     return mix(col, mistColour(x, z), fogAt(x, z, 0));
   };
 
@@ -789,8 +899,8 @@ export function midnightAtelierMotif(p: BrickParams): ComposedWallpaper {
     // random screen point becomes a glint with probability coverage × trial
     // area / glint area, so near glints are few and large, farther ones
     // many and small, and the density follows the glitter field exactly.
-    const y0 = horY + (focal * eye) / 26;
-    const trials = 160000;
+    const y0 = horY + (focal * eye) / 30;
+    const trials = 260000;
     const cell = (W * (H - y0)) / trials;
     for (let t = 0; t < trials; t++) {
       const jx = gr() * W;
@@ -800,14 +910,17 @@ export function midnightAtelierMotif(p: BrickParams): ComposedWallpaper {
       const sf = sparkFrac(z);
       if (sf < 0.01) continue;
       const x = ((jx - cx * W) * z) / focal;
-      const b = glitter(x, z, moonDir, sigmaAt(x, z)) / gMax;
-      if (b < 0.01) continue;
-      const len = 0.05 + 0.17 * gr() ** 2; // facet length across, world units
+      const wv = waveAt(x, z);
+      // Glints crowd on the wave faces turned to the moon.
+      const b =
+        (glitter(x, z, moonDir, glintSigma(x, z)) / gMax) * lift(z) * clamp01(0.55 + 1.3 * wv);
+      if (b < 0.004) continue;
+      const len = 0.022 + 0.2 * gr() ** 3.2; // facet length across, world units
       // Capped so the nearest facets stay slivers, never blobs.
       const rx = Math.min((focal * len) / z / 2, 0.03 * Math.min(W, H));
-      const ry = Math.min((glintPx(z) * (0.4 + 0.5 * gr())) / 2, rx * 0.2);
+      const ry = Math.min((glintPx(z) * (0.4 + 0.5 * gr())) / 2, rx * 0.17);
       const area = Math.PI * rx * ry;
-      if (roll > Math.min(1, (1.1 * sf * Math.min(1, b) * cell) / area)) continue;
+      if (roll > Math.min(1, (0.95 * sf * Math.min(1, b) ** 0.85 * cell) / area)) continue;
       const flick = gr();
       glints.push({
         x: jx,
@@ -820,6 +933,67 @@ export function midnightAtelierMotif(p: BrickParams): ComposedWallpaper {
     }
   }
 
+  // ── The fine glitter: one population from the horizon to the viewer ───────
+  // Hair-thin tapered flashes, short and crowded at the far shore, longer and sparser
+  // toward the viewer. Density follows the same field; they are binned
+  // by opacity into a few paths.
+  const flashes = new Map<string, string[]>();
+  {
+    const fr = key("flashes");
+    const depth = H - horY;
+    // Where the near bank's lip hides the water, per screen column (below the frame in landscape).
+    const lipCache = new Map<number, number>();
+    const lipY = (sx: number) => {
+      const col = Math.round(sx / 8);
+      let lip = lipCache.get(col);
+      if (lip === undefined) {
+        lip = Number.POSITIVE_INFINITY;
+        const a = (col * 8 - cx * W) / focal;
+        for (let z = 0.9; z < 1.3; z += 0.01) {
+          const h = nearBank(a * z, z);
+          if (h > 0) lip = Math.min(lip, horY + (focal * (eye - h)) / z);
+        }
+        lipCache.set(col, lip);
+      }
+      return lip;
+    };
+    for (let t = 0; t < 130000; t++) {
+      const u = fr() ** 1.7;
+      const y = horY + depth * u;
+      const sx = fr() * W;
+      const roll = fr();
+      const l0 = fr();
+      const o0 = fr();
+      const z = (focal * eye) / Math.max(1, y - horY);
+      if (z > 230) continue;
+      // Nothing glitters on the near bank, and the path thins out toward its shadow.
+      const clear = (lipY(sx) - y) / (0.16 * depth);
+      if (clear <= 0) continue;
+      const x = ((sx - cx * W) * z) / focal;
+      if (z > 0.985 * shoreZ(x / z)) continue;
+      const b = (glitter(x, z, moonDir, glintSigma(x, z)) / gMax) * lift(z);
+      const gate = clamp01(0.72 + 0.95 * waveAt(x, z));
+      if (roll > clamp01(1.5 * b) ** 0.9 * gate * (1 - 0.4 * u) * smooth01(clear)) continue;
+      const len = (3.5 + 15 * l0 ** 2.4) * (0.7 + 3.1 * u) * (Math.min(W, H) / 2160) ** 0.5;
+      const hw = (0.55 + 0.95 * u + 0.35 * o0) * 1.5;
+      const op =
+        Math.round(
+          (0.16 + 0.66 * o0 ** 1.6) * (0.5 + 0.5 * clamp01(1.6 * b)) * (1 - 0.42 * u) * 12
+        ) / 12;
+      if (op <= 0) continue;
+      const k = n(op, 2);
+      // A lens: two shallow arcs meeting in points, so no flash has blunt ends.
+      const hl = n(len / 2);
+      const d = `M${n(sx - len / 2)} ${n(y)}q${hl} ${n(-hw)} ${n(len)} 0q-${hl} ${n(2 * hw)} -${n(len)} 0`;
+      const list = flashes.get(k);
+      if (list) list.push(d);
+      else flashes.set(k, [d]);
+    }
+  }
+  const flashEls = [...flashes]
+    .map(([o, d]) => `<path d="${d.join("")}" opacity="${o}"/>`)
+    .join("");
+
   // ── Terrain + water through one camera ───────────────────────────────────
   // Water rows are slices too: their colour comes from waterColour(), so the
   // shore occludes the lake and the lake's mirror lines up with the shore.
@@ -827,6 +1001,90 @@ export function midnightAtelierMotif(p: BrickParams): ComposedWallpaper {
   const skyTop: number[] = [];
   const trees = key("trees");
   let windowDone = false;
+  let foldDone = false;
+  const foldTop: number[] = [];
+  /** Depth of the fold between the back ridge and the shore ridge. */
+  const FOLD_Z = 77;
+  // Mist lying in that fold: a few unequal, edge-free pools, cut off below by
+  // the shore ridge that is painted after them.
+  const mr = key("fold");
+  const foldMist = [0.3, 0.42, 0.5, 0.64, 0.8]
+    .map(a0 => {
+      const a = a0 + (mr() - 0.5) * 0.06;
+      let top = 0;
+      for (let z = 50; z < FOLD_Z; z += 1) top = Math.max(top, (rawHeight(a * z, z) - eye) / z);
+      const rx = focal * (0.09 + 0.11 * mr());
+      const ry = focal * (0.012 + 0.012 * mr());
+      return `<ellipse cx="${n(cx * W + focal * a)}" cy="${n(horY - focal * top - ry * 0.1)}" rx="${n(rx)}" ry="${n(ry)}" fill="url(#ma-foldmist)" opacity="${n(0.35 + 0.4 * mr(), 2)}"/>`;
+    })
+    .join("");
+  // The studio itself, seen from the lake: a low gabled cabin side-on, a
+  // chimney, a few firs behind it. Dark on a pool of mist, so it reads by its
+  // outline; the moon only grazes the roof. One world unit there is `uw` px.
+  const uw = focal / zw;
+  const gy = project(cam, [win[0], rawHeight(win[0], zw), zw]).y + 0.05 * uw;
+  const cabin = (() => {
+    const cr = key("cabin");
+    const X = (v: number) => n(winS.x + v * uw);
+    const Y = (v: number) => n(gy - v * uw);
+    const wallH = 0.42;
+    const roofH = 0.76;
+    const firs: string[] = [];
+    for (const [fx, fh] of [
+      [-1.25, 0.95],
+      [-0.98, 1.35],
+      [0.86, 1.15],
+      [1.12, 1.6],
+      [1.42, 1.25],
+      [1.7, 0.9],
+    ]) {
+      const tiers = 7;
+      const right: string[] = [];
+      const left: string[] = [];
+      for (let t = 1; t <= tiers; t++) {
+        const v = t / tiers;
+        const half = fh * 0.2 * v ** 0.9;
+        const yy = fh * (1 - 0.94 * v);
+        right.push(`${X(fx + half * (0.8 + 0.4 * cr()))} ${Y(yy)}`);
+        right.push(`${X(fx + half * 0.5)} ${Y(yy + fh * 0.03)}`);
+        left.push(`${X(fx - half * (0.8 + 0.4 * cr()))} ${Y(yy)}`);
+        left.push(`${X(fx - half * 0.5)} ${Y(yy + fh * 0.03)}`);
+      }
+      firs.push(`M${X(fx)} ${Y(fh)}L${right.join("L")}L${left.reverse().join("L")}Z`);
+    }
+    return `<ellipse cx="${X(-0.1)}" cy="${Y(0.55)}" rx="${n(4.6 * uw)}" ry="${n(1.05 * uw)}" fill="url(#ma-foldmist)" opacity="0.8"/>
+<path d="${firs.join("")}" fill="${mix(forestInk, air, 0.18)}"/>
+<path d="M${X(0.3)} ${Y(0.55)}V${Y(0.96)}H${X(0.42)}V${Y(0.55)}Z" fill="${forestInk}"/>
+<path d="M${X(-0.62)} ${Y(-0.15)}V${Y(wallH)}H${X(0.62)}V${Y(-0.15)}Z" fill="${forestInk}"/>
+<path d="M${X(-0.74)} ${Y(wallH - 0.05)}L${X(-0.56)} ${Y(roofH)}H${X(0.56)}L${X(0.74)} ${Y(wallH - 0.05)}Z" fill="url(#ma-roof)"/>
+<circle cx="${n(winS.x)}" cy="${n(winS.y)}" r="${n(winW * 5)}" fill="url(#ma-lampglow)"/>
+<rect x="${n(winS.x - winW / 2)}" y="${n(winS.y - winH / 2)}" width="${n(winW)}" height="${n(winH)}" fill="${lamp}"/>
+<path d="M${n(winS.x)} ${n(winS.y - winH / 2)}v${n(winH)}" stroke="${forestInk}" stroke-width="${n(winW * 0.09, 2)}"/>`;
+  })();
+  // The jetty: a plank deck on posts, running from the shore toward the
+  // viewer and a little to the left, with its own dark mirror image.
+  const jetty = (() => {
+    const zA = shoreZ(aw - 0.012) + 0.4;
+    const deck = 0.13;
+    const at = (t: number, side: number, y: number) =>
+      project(cam, [win[0] - 0.75 - 1.5 * t + side * 0.3, y, zA - 5.2 * t]);
+    const quad = (y0: number) =>
+      [at(0, -1, y0), at(0, 1, y0), at(1, 1, y0), at(1, -1, y0)]
+        .map(q => `${n(q.x)} ${n(q.y)}`)
+        .join("L");
+    const posts: string[] = [];
+    const mirror: string[] = [];
+    for (let i = 1; i <= 4; i++)
+      for (const sd of [-1, 1]) {
+        const top = at(i / 4, sd, deck + (i === 4 ? 0.14 : 0));
+        const foot = at(i / 4, sd, 0);
+        const low = at(i / 4, sd, -deck * 2.2);
+        posts.push(`M${n(top.x)} ${n(top.y)}V${n(foot.y)}`);
+        mirror.push(`M${n(foot.x)} ${n(foot.y)}V${n(low.y)}`);
+      }
+    const w = n(Math.max(1.2, 0.055 * uw), 2);
+    return `<g stroke="${forestInk}" stroke-width="${w}" fill="${forestInk}"><path d="M${quad(-deck)}Z" stroke="none" opacity="0.55"/><path d="${mirror.join("")}" opacity="0.4"/><path d="M${quad(deck)}Z" stroke-width="${n(0.04 * uw, 2)}"/><path d="${posts.join("")}"/></g>`;
+  })();
   const glintEls = (z0: number, z1: number) => {
     const els = glints
       .filter(g => g.zb < z0 && g.zb >= z1)
@@ -852,7 +1110,7 @@ export function midnightAtelierMotif(p: BrickParams): ComposedWallpaper {
       h <= water + 1e-4 ? waterColour(x, z) : landColour(lam, x, z, h, nrm[1]),
     after: s => {
       let out = "";
-      // Skyline conifers on the wooded ridge only: a tree stands where this
+      // Skyline conifers (stands thin out at random at their edges): a tree stands where this
       // slice's point is higher on screen than everything painted so far
       // (i.e. against the sky), never inside the dark mass.
       const against: boolean[] = [];
@@ -861,19 +1119,57 @@ export function midnightAtelierMotif(p: BrickParams): ComposedWallpaper {
         against[k] = s.visible[k] && q.y < prev + 0.5;
         skyTop[k] = Math.min(prev, q.y);
       });
+      // In front of the fold a second skyline starts: the shore ridge's own.
+      const localTop: boolean[] = [];
+      if (s.z < FOLD_Z)
+        s.pts.forEach((q, k) => {
+          const prev = foldTop[k] ?? Number.POSITIVE_INFINITY;
+          localTop[k] = s.visible[k] && q.y < prev + 0.5;
+          foldTop[k] = Math.min(prev, q.y);
+        });
+      if (!foldDone && s.z < FOLD_Z) {
+        foldDone = true;
+        out = foldMist + out;
+      }
       if (s.z > 40 && s.z < 110)
         out += coniferRow(cam, s, {
-          hMin: 0.14,
-          hMax: 0.32,
-          colour: mix(forestInk, air, 0.25),
+          hMin: 0.3,
+          hMax: 0.95,
+          colour: mix(forestInk, air, s.z > FOLD_Z ? 0.3 : 0.12),
           rng: trees,
-          where: (x, h, k) => against[k] === true && h > 1.1 && forestAmount(x, s.z, h) > 0.55,
+          where: (x, h, k) =>
+            (against[k] === true || localTop[k] === true) &&
+            h > 0.75 &&
+            x > 0 &&
+            forestAmount(x, s.z, h) > 0.1 + 0.75 * trees(),
         });
-      // The window belongs between the slice behind it and the one in front.
+      // The left hills carry open woodland: stands with clearings between.
+      if (s.z > 78 && s.z < 130)
+        out += coniferRow(cam, s, {
+          hMin: 0.25,
+          hMax: 0.8,
+          colour: mix(inkShadow, air, 0.32),
+          rng: trees,
+          where: (x, h, k) =>
+            against[k] === true &&
+            h > 0.5 &&
+            x < 0 &&
+            nz2(x * 0.11 + 5, 3.7) > -0.5 + 0.55 * trees(),
+        });
+      // The far range: only a fine tooth on the skyline at this distance.
+      if (s.z > 170 && s.z < 215)
+        out += coniferRow(cam, s, {
+          hMin: 0.3,
+          hMax: 0.95,
+          colour: mix(inkShadow, air, 0.42),
+          rng: trees,
+          where: (x, h, k) =>
+            against[k] === true && h > 0.8 && nz2(x * 0.05 + 50, 8.1) > -0.45 + 0.55 * trees(),
+        });
+      // The cabin belongs between the slice behind it and the one in front.
       if (!windowDone && s.z >= win[2] && s.zNext < win[2]) {
         windowDone = true;
-        out += `<circle cx="${n(winS.x)}" cy="${n(winS.y)}" r="${n(winW * 5)}" fill="url(#ma-lampglow)"/>
-<rect x="${n(winS.x - winW / 2)}" y="${n(winS.y - winH)}" width="${n(winW)}" height="${n(winH)}" rx="${n(winW * 0.18, 2)}" fill="${lamp}"/>`;
+        out += cabin;
       }
       out += glintEls(s.z, s.zNext);
       return out;
@@ -936,6 +1232,16 @@ export function midnightAtelierMotif(p: BrickParams): ComposedWallpaper {
   <stop offset="0" stop-color="${lamp}"/>
   <stop offset="1" stop-color="${lamp}" stop-opacity="0"/>
 </radialGradient>
+<radialGradient id="ma-foldmist">
+  <stop offset="0" stop-color="${foldTint}" stop-opacity="0.8"/>
+  <stop offset="0.35" stop-color="${foldTint}" stop-opacity="0.5"/>
+  <stop offset="0.7" stop-color="${foldTint}" stop-opacity="0.14"/>
+  <stop offset="1" stop-color="${foldTint}" stop-opacity="0"/>
+</radialGradient>
+<linearGradient id="ma-roof" x1="0" y1="0" x2="1" y2="0.35">
+  <stop offset="0" stop-color="${mix(forestInk, moonLight, 0.3)}"/>
+  <stop offset="1" stop-color="${mix(forestInk, moonLight, 0.1)}"/>
+</linearGradient>
 <radialGradient id="ma-lampglow">
   <stop offset="0" stop-color="${lamp}" stop-opacity="0.45"/>
   <stop offset="0.2" stop-color="${lamp}" stop-opacity="0.12"/>
@@ -943,6 +1249,8 @@ export function midnightAtelierMotif(p: BrickParams): ComposedWallpaper {
   <stop offset="1" stop-color="${lamp}" stop-opacity="0"/>
 </radialGradient>`,
     elements: `${terrain.elements}
+<g fill="${moonLight}">${flashEls}</g>
+${jetty}
 <g fill="url(#ma-gl-lamp)">${lampSmear.join("")}</g>`,
   });
 
