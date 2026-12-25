@@ -32,6 +32,13 @@ function makeEntry(overrides: Partial<ThemeIndexEntry> = {}): ThemeIndexEntry {
       keywords: "#71fff7",
       decorator: "#b79cff",
     },
+    terminal: {
+      background: "#0f0e17",
+      foreground: "#e6e4f0",
+      cursor: "#63b0fd",
+      selection: "#1c365c",
+      ansi: Array.from({ length: 16 }, () => "#808080"),
+    },
     core: [
       {
         key: "bg0",
@@ -82,6 +89,9 @@ describe("export formatters", () => {
       "tailwind-config",
       "json-flat",
       "json-grouped",
+      "shell-bash",
+      "shell-zsh",
+      "shell-fish",
     ]);
   });
 

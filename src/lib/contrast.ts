@@ -51,6 +51,12 @@ export function compositeOver(top: Color, bottom: Color): Rgba {
   return { r: mix(t.r, b.r), g: mix(t.g, b.g), b: mix(t.b, b.b), a: outA };
 }
 
+/** `color` as it looks painted on an opaque `background`, as `#rrggbb`: for outputs without alpha. */
+export function flattenHex(color: Color, background: Color): string {
+  const { r, g, b } = flattenLayers([background, color]);
+  return `#${[r, g, b].map(c => Math.round(c).toString(16).padStart(2, "0")).join("")}`;
+}
+
 /** Flatten a bottom -> top stack. Throws on an empty stack or a translucent bottom layer. */
 export function flattenLayers(layers: readonly Color[]): Rgba {
   if (layers.length === 0) {

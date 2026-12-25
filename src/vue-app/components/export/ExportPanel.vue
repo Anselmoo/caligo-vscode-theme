@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
- * Export the active theme as design tokens (CSS, SCSS, JSON, TypeScript), with the
- * colours the theme ships. Lives in the Themes detail; /export redirects here.
+ * Export the active theme as design tokens (CSS, SCSS, JSON, TypeScript) or as a terminal theme
+ * (bash, zsh, fish), with the colours the theme ships. Lives in the Themes detail; /export redirects here.
  */
 import { computed, onBeforeUnmount, ref } from "vue";
 import { useExport } from "../../composables/useExport.js";
@@ -60,10 +60,11 @@ onBeforeUnmount(() => clearTimeout(clearTimer));
 
 <template>
   <section id="export" class="export" aria-labelledby="export-title">
-    <h3 id="export-title" class="export__title">Use the colours in your project</h3>
+    <h3 id="export-title" class="export__title">Use the colours in your project or terminal</h3>
     <p class="export__lede">
       <strong data-export-theme>{{ themeName }}</strong> as CSS variables, SCSS, JSON or
-      TypeScript tokens, with the exact colours the theme ships.
+      TypeScript tokens, or as a colour theme for bash, zsh or fish. The colours are exactly the
+      ones the theme ships.
     </p>
     <div class="export__bar">
       <FormatSelector v-model="selectedFormat" :options="availableFormats" :labels="formatLabels" />

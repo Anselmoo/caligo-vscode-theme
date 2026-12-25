@@ -7,7 +7,10 @@ export type ExportFormat =
   | "design-tokens-w3c"
   | "tailwind-config"
   | "json-flat"
-  | "json-grouped";
+  | "json-grouped"
+  | "shell-bash"
+  | "shell-zsh"
+  | "shell-fish";
 
 export interface ExportOptions {
   /**

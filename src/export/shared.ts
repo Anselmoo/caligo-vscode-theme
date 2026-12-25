@@ -1,5 +1,5 @@
 import { converter, type Oklch } from "culori";
-import type { ThemeIndexEntry } from "../types/theme.js";
+import type { ThemeIndexEntry, ThemeTerminalColors } from "../types/theme.js";
 import type { ExportOptions } from "./types.js";
 
 type OklchLike = { l: number; c: number; h: number };
@@ -44,8 +44,11 @@ export function toSrgbComponents(hex: string): [number, number, number] {
  * Formatters never see a palette, so they cannot re-derive colours the theme does not ship.
  */
 export type ExportSource = {
+  /** Theme key, e.g. "Caligo-DeepSable": names the hosted file of this theme. */
+  key: string;
   title: string;
   groups: ExportTokenGroups;
+  terminal: ThemeTerminalColors;
 };
 
 const toOklch = converter("oklch") as (color: unknown) => Oklch | undefined;
@@ -69,6 +72,8 @@ export function sourceFromTheme(entry: ThemeIndexEntry): ExportSource {
   });
 
   return {
+    key: entry.key,
+    terminal: entry.terminal,
     title: `${entry.seedLabel} (${entry.harmonyLabel})`,
     groups: {
       backgrounds: {

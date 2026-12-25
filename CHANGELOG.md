@@ -1,6 +1,14 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+- **terminal**: colour themes for bash, zsh and fish, for all 50 themes: the terminal's sixteen colours, `ls`/`grep`/completion colours, and the zsh and fish command line in the editor's syntax colours. Export them on the site or fetch them from `/shell/`
+- **colors**: the workbench colours new up to VS Code 1.151.1; the coverage gate is pinned to that version
+
+### Fixed
+- **colors**: `charts.*` keep the hue their name promises; on teal accents `charts.red` was lime, so failed steps looked passed
+- **site**: homepage layout: wallpaper strip off the page column, nav wider than a 320px screen, palette badge over the editor's status bar, overlapping AA/AAA labels and broken palette names on phones
+- **site**: links to the site show a preview image, and iOS gets a PNG icon
 
 ## [0.9.0] - 2026-10-22
 ### Changed

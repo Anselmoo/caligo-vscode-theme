@@ -7,6 +7,8 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { converter, type Oklch } from "culori";
+import { flattenHex } from "../src/lib/contrast.js";
+import type { ThemeTerminalColors } from "../src/types/theme.js";
 import type { ThemeHarmonyId } from "../src/vue-app/types/theme.js";
 import { HARMONY_LABELS } from "../src/vue-app/utils/harmony-utils.js";
 
@@ -225,6 +227,28 @@ export function extractManifestColors(themeContent: ThemeJson): {
   };
 }
 
+const ANSI_NAMES = ["Black", "Red", "Green", "Yellow", "Blue", "Magenta", "Cyan", "White"];
+
+/** The theme's terminal colours, composited over the terminal background (shells have no alpha). */
+export function extractTerminalColors(colors: Record<string, string>): ThemeTerminalColors {
+  const read = (key: string) => {
+    const value = colors[key];
+    if (!value) throw new Error(`theme has no ${key}`);
+    return value;
+  };
+  const background = read("terminal.background");
+  const opaque = (key: string) => flattenHex(read(key), background);
+  return {
+    background: opaque("terminal.background"),
+    foreground: opaque("terminal.foreground"),
+    cursor: opaque("terminalCursor.foreground"),
+    selection: opaque("terminal.selectionBackground"),
+    ansi: ["ansi", "ansiBright"].flatMap(half =>
+      ANSI_NAMES.map(name => opaque(`terminal.${half}${name}`))
+    ),
+  };
+}
+
 function extractFamily(name: string): string {
   const base = name.replace("Caligo-", "");
   const variants = ["Analogous", "Monochromatic", "SplitComplementary", "Triadic"];
@@ -318,6 +342,7 @@ function generateThemesManifest() {
       displayName: string;
       vscodeLabel: string;
       colors: Record<string, string>;
+      terminal: ThemeTerminalColors;
       core: Array<{
         key: string;
         label: string;
@@ -401,6 +426,7 @@ function generateThemesManifest() {
           keywords,
           decorator,
         },
+        terminal: extractTerminalColors(themeContent.colors ?? {}),
         core: coreColors,
         oklch: {
           accent: hexToOklch(accent),

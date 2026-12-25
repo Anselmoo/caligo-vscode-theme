@@ -60,7 +60,11 @@ jobs:
       # The contrast-truth registry tests read the real themes/Caligo-*.json.
       - name: Generate themes for tests
         run: npm run generate
+      - name: Install the shells the terminal themes are tested in
+        run: sudo apt-get update && sudo apt-get install -y zsh fish
       - run: npm run test:unit:coverage
+        env:
+          REQUIRE_SHELLS: "1"
       - name: Coverage summary
         if: always()
         run: |
