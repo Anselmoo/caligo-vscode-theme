@@ -70,9 +70,14 @@ Release jobs run when you push a `v*.*.*` tag.
 - GHCR image publish: `ghcr.io/<owner>/caligo-vscode-playwright`
 - GitHub Packages npm publish: `@anselmoo/caligo-theme-data`
 
-Required repository secret:
+Marketplace publishing needs no secret. It uses [Trusted Publishing](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#publish-with-github-actions-and-trusted-publishing), with this policy on the publisher's **Trusted Publishing** page:
 
-- `VSCE_PAT` for Marketplace publish
+| Field            | Value                        |
+| ---------------- | ---------------------------- |
+| Repository owner | `Anselmoo`                   |
+| Repository       | `caligo-vscode-theme`        |
+| Workflow         | `cicd.yml`                   |
+| Environment      | `vscode-marketplace-release` |
 
 Versioning note:
 
