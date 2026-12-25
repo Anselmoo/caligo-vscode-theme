@@ -14,6 +14,9 @@
 - **site**: homepage layout: wallpaper strip off the page column, nav wider than a 320px screen, palette badge over the editor's status bar, overlapping AA/AAA labels and broken palette names on phones
 - **site**: links to the site show a preview image, and iOS gets a PNG icon
 
+### Security
+- **deps**: patched development dependencies, among them cross-spawn (critical), happy-dom, msal-node and compression (high); the published themes do not contain them
+
 ## [0.9.0] - 2026-10-22
 ### Changed
 - **site**: redesign around the restored Theme Spectrum matrix, with fixes to manifest, export and hero data (#178)
