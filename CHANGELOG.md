@@ -1,6 +1,8 @@
 # Changelog
 
 ## [Unreleased]
+
+## [0.10.0] - 2026-12-25
 ### Added
 - **terminal**: colour themes for bash, zsh and fish, for all 50 themes: the terminal's sixteen colours, `ls`/`grep`/completion colours, and the zsh and fish command line in the editor's syntax colours. Export them on the site or fetch them from `/shell/`
 - **colors**: the workbench colours new up to VS Code 1.151.1; the coverage gate is pinned to that version
