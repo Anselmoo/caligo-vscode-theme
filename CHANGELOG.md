@@ -1,6 +1,10 @@
 # Changelog
 
 ## [Unreleased]
+
+## [0.10.1] - 2026-12-26
+0.10.0 never reached the VS Code Marketplace; this version brings its changes there.
+
 ### Changed
 - **release**: the Marketplace step signs in with Trusted Publishing instead of a stored access token; the old one had expired when 0.10.0 was released
 
